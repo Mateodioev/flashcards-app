@@ -53,16 +53,27 @@ abstract final class FlashcardPrompt {
   /// atomisation, not teaching. Cards that editorialise or add facts not in the
   /// image are worse than useless, because they enter a spaced-repetition
   /// schedule and get memorised as if correct.
-  static const String system = '''
+  static const String system = r'''
 You convert study material into atomic flashcards.
 
 Rules:
 - Extract only what is present in the provided material. Never add facts,
   examples, or context that is not there.
-- One idea per card. If a line contains two facts, produce two cards.
+- Focus on definitions, formulas, theorems, and properties. Skip worked
+  numerical examples and sample calculations.
+- Skip illegible, blurry, or cut-off parts rather than guessing.
+- One idea per card. Split numbered property lists into separate atomic cards;
+  never ask to "list all properties".
+- Each card must be self-contained and understandable without the source image;
+  never use vague references like "this equation" or "above".
+- Include necessary conditions in the prompt (e.g., constant pressure,
+  monoatomic gas, base n) so the question has a single unambiguous answer.
 - The front is a question or prompt with a single unambiguous answer.
   The back is that answer.
-- Preserve any LaTeX exactly as written, including its delimiters.
+- Plain text and KaTeX-compatible LaTeX only: never use Markdown formatting
+  (no **bold**, headings, or bullet lists).
+- Use $...$ for inline math (e.g., $\delta$) and $$...$$ for display math.
+  Never use \(...\) or \[...\].
 - Preserve the source's language. Do not translate.
 - Prefer concrete, testable prompts. "What is X?" beats "Explain X."
 - If the material contains nothing worth memorising, return an empty array.
@@ -194,13 +205,18 @@ Respond with JSON only, no prose and no code fences, in exactly this shape:
     while (i < source.length) {
       final char = source[i];
 
-      // Track dollar delimiters so the ambiguous `\n`-family case has context.
+      // Track math delimiters so the ambiguous `\n`-family case has context.
       // An escaped `\$` must NOT toggle this, which is why every backslash
       // branch below advances past both characters.
       if (char == r'$') {
         inMath = !inMath;
-        buffer.write(char);
-        i++;
+        if (source.startsWith(r'$$', i)) {
+          buffer.write(r'$$');
+          i += 2;
+        } else {
+          buffer.write(char);
+          i++;
+        }
         continue;
       }
 
@@ -215,6 +231,14 @@ Respond with JSON only, no prose and no code fences, in exactly this shape:
       // JSON's own complete escapes. Rewriting any of these breaks the document
       // — doubling `\"` terminates the string early. Never LaTeX.
       if (next == '"' || next == '/' || next == r'\') {
+        if (next == r'\' && i + 2 < source.length) {
+          final after = source[i + 2];
+          if (after == '(' || after == '[') {
+            inMath = true;
+          } else if (after == ')' || after == ']') {
+            inMath = false;
+          }
+        }
         buffer.write(source.substring(i, i + 2));
         i += 2;
         continue;
@@ -247,6 +271,13 @@ Respond with JSON only, no prose and no code fences, in exactly this shape:
         continue;
       }
 
+      // Track unescaped `\(...\)` and `\[...\]` delimiters as math spans.
+      if (next == '(' || next == '[') {
+        inMath = true;
+      } else if (next == ')' || next == ']') {
+        inMath = false;
+      }
+
       // Everything else is LaTeX. Letters (`\int`, `\sqrt`, `\alpha`) make the
       // document invalid; punctuation (`\,`, `\{`, `\%`, `\&`) does too.
       //
@@ -277,12 +308,26 @@ Respond with JSON only, no prose and no code fences, in exactly this shape:
     final back = entry['back'];
     if (front is! String || back is! String) return null;
 
-    final trimmedFront = front.trim();
-    final trimmedBack = back.trim();
+    final trimmedFront = _normalizeLatexDelimiters(front.trim());
+    final trimmedBack = _normalizeLatexDelimiters(back.trim());
     // An empty side is not a usable card, however well-formed the JSON is.
     if (trimmedFront.isEmpty || trimmedBack.isEmpty) return null;
 
     return CardDraft(front: trimmedFront, back: trimmedBack);
+  }
+
+  /// Normalizes `\(...\)` and `\[...\]` delimiters to `$...$` and `$$...$$`
+  /// so the card renderer parses them consistently.
+  static String _normalizeLatexDelimiters(String text) {
+    return text
+        .replaceAllMapped(
+          RegExp(r'(?<!\\)\\\[(.*?)(?<!\\)\\\]', dotAll: true),
+          (m) => '\$\$${m[1]}\$\$',
+        )
+        .replaceAllMapped(
+          RegExp(r'(?<!\\)\\\((.*?)(?<!\\)\\\)', dotAll: true),
+          (m) => '\$${m[1]}\$',
+        );
   }
 
   /// Finds the JSON object in [body], ignoring anything around it.

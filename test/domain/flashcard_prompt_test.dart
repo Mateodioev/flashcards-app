@@ -211,6 +211,36 @@ void main() {
 
       const to = r'{"cards":[{"front":"a","back":"$x\to y$"}]}';
       expect(FlashcardPrompt.parse(to).drafts.single.back, r'$x\to y$');
+
+      const display = r'{"cards":[{"front":"a","back":"$$\theta$$"}]}';
+      expect(FlashcardPrompt.parse(display).drafts.single.back, r'$$\theta$$');
+    });
+
+    test(r'normalizes inline \(...\) and display \[...\] delimiters', () {
+      // Unescaped delimiters as emitted by models ignoring JSON escaping.
+      const unescaped =
+          r'{"cards":[{"front":"What is \(\delta\)?","back":"\[\frac{a}{b}\]"}]}';
+      final unescapedResult = FlashcardPrompt.parse(unescaped);
+      expect(unescapedResult.drafts.single.front, r'What is $\delta$?');
+      expect(unescapedResult.drafts.single.back, r'$$\frac{a}{b}$$');
+
+      // Properly JSON-escaped delimiters.
+      final escaped = jsonEncode({
+        'cards': [
+          {'front': r'Find \(\alpha\)', 'back': r'\[x^2\]'},
+        ],
+      });
+      final escapedResult = FlashcardPrompt.parse(escaped);
+      expect(escapedResult.drafts.single.front, r'Find $\alpha$');
+      expect(escapedResult.drafts.single.back, r'$$x^2$$');
+    });
+
+    test(r'protects \n/\t/\r commands inside \(...\) and \[...\]', () {
+      const body =
+          r'{"cards":[{"front":"\(\theta\) and \(\nu\)","back":"\[x \times y\]"}]}';
+      final result = FlashcardPrompt.parse(body);
+      expect(result.drafts.single.front, r'$\theta$ and $\nu$');
+      expect(result.drafts.single.back, r'$$x \times y$$');
     });
 
     test('preserves JSON punctuation escapes untouched', () {
