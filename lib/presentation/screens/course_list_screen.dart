@@ -92,52 +92,79 @@ class CourseListScreen extends ConsumerWidget {
           }
           return ListView.builder(
             itemCount: list.length,
+            padding: const EdgeInsets.symmetric(vertical: 8),
             itemBuilder: (context, index) {
               final course = list[index];
-              return Dismissible(
-                key: ValueKey('course-${course.id}'),
-                background: _SwipeBackground(
-                  alignment: Alignment.centerLeft,
-                  color: Theme.of(context).colorScheme.error,
-                  icon: Icons.delete_outline,
+              return Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 6,
                 ),
-                secondaryBackground: _SwipeBackground(
-                  alignment: Alignment.centerRight,
-                  color: Theme.of(context).colorScheme.primary,
-                  icon: Icons.edit_outlined,
-                ),
-                // Always returns false: the provider refetch removes the
-                // item, so the Dismissible never owns the removal — an async
-                // onDismissed would leave a dismissed widget in the tree.
-                confirmDismiss: (direction) async {
-                  if (direction == DismissDirection.endToStart) {
-                    await _renameCourse(context, ref, course);
+                child: Dismissible(
+                  key: ValueKey('course-${course.id}'),
+                  background: _SwipeBackground(
+                    alignment: Alignment.centerLeft,
+                    color: Theme.of(context).colorScheme.error,
+                    icon: Icons.delete_outline,
+                  ),
+                  secondaryBackground: _SwipeBackground(
+                    alignment: Alignment.centerRight,
+                    color: Theme.of(context).colorScheme.primary,
+                    icon: Icons.edit_outlined,
+                  ),
+                  confirmDismiss: (direction) async {
+                    if (direction == DismissDirection.endToStart) {
+                      await _renameCourse(context, ref, course);
+                      return false;
+                    }
+                    if (await _confirmDeleteCourse(context, ref, course)) {
+                      await ref
+                          .read(courseRepositoryProvider)
+                          .delete(course.id);
+                      ref.invalidate(coursesProvider);
+                    }
                     return false;
-                  }
-                  if (await _confirmDeleteCourse(context, ref, course)) {
-                    await ref
-                        .read(courseRepositoryProvider)
-                        .delete(course.id);
-                    ref.invalidate(coursesProvider);
-                  }
-                  return false;
-                },
-                // A screen reader cannot perform a swipe, so the row must
-                // say what the two gestures do.
-                child: Semantics(
-                  hint: 'Opens the course. Swipe left to rename; '
-                      'swipe right to delete.',
-                  child: ListTile(
-                    title: Text(course.name),
-                    subtitle: Text(
-                      course.interleaveMode == InterleaveMode.interleaved
-                          ? 'Interleaved practice'
-                          : 'Blocked practice',
+                  },
+                  child: Card(
+                    elevation: 0,
+                    color: Theme.of(context).colorScheme.surfaceContainerLow,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: BorderSide(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .outlineVariant
+                            .withValues(alpha: 0.4),
+                      ),
                     ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => ThemeListScreen(course: course),
+                    child: Semantics(
+                      hint: 'Opens the course. Swipe left to rename; '
+                          'swipe right to delete.',
+                      child: ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: Theme.of(context)
+                              .colorScheme
+                              .primaryContainer,
+                          foregroundColor: Theme.of(context)
+                              .colorScheme
+                              .onPrimaryContainer,
+                          child: const Icon(Icons.school_outlined),
+                        ),
+                        title: Text(
+                          course.name,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          course.interleaveMode == InterleaveMode.interleaved
+                              ? 'Interleaved practice'
+                              : 'Blocked practice',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => ThemeListScreen(course: course),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -201,46 +228,77 @@ class ThemeListScreen extends ConsumerWidget {
           }
           return ListView.builder(
             itemCount: list.length,
+            padding: const EdgeInsets.symmetric(vertical: 8),
             itemBuilder: (context, index) {
               final item = list[index];
-              return Dismissible(
-                key: ValueKey('theme-${item.id}'),
-                background: _SwipeBackground(
-                  alignment: Alignment.centerLeft,
-                  color: Theme.of(context).colorScheme.error,
-                  icon: Icons.delete_outline,
+              return Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 6,
                 ),
-                secondaryBackground: _SwipeBackground(
-                  alignment: Alignment.centerRight,
-                  color: Theme.of(context).colorScheme.primary,
-                  icon: Icons.edit_outlined,
-                ),
-                confirmDismiss: (direction) async {
-                  if (direction == DismissDirection.endToStart) {
-                    await _renameTheme(context, ref, item);
+                child: Dismissible(
+                  key: ValueKey('theme-${item.id}'),
+                  background: _SwipeBackground(
+                    alignment: Alignment.centerLeft,
+                    color: Theme.of(context).colorScheme.error,
+                    icon: Icons.delete_outline,
+                  ),
+                  secondaryBackground: _SwipeBackground(
+                    alignment: Alignment.centerRight,
+                    color: Theme.of(context).colorScheme.primary,
+                    icon: Icons.edit_outlined,
+                  ),
+                  confirmDismiss: (direction) async {
+                    if (direction == DismissDirection.endToStart) {
+                      await _renameTheme(context, ref, item);
+                      return false;
+                    }
+                    if (await _confirmDeleteTheme(context, ref, item)) {
+                      await ref
+                          .read(cardRepositoryProvider)
+                          .deleteTheme(item.id);
+                      ref.invalidate(themesProvider(course.id));
+                    }
                     return false;
-                  }
-                  if (await _confirmDeleteTheme(context, ref, item)) {
-                    await ref
-                        .read(cardRepositoryProvider)
-                        .deleteTheme(item.id);
-                    ref.invalidate(themesProvider(course.id));
-                  }
-                  return false;
-                },
-                // Same disclosure as the course rows above.
-                child: Semantics(
-                  hint: 'Opens the theme. Swipe left to rename; '
-                      'swipe right to delete.',
-                  child: ListTile(
-                    title: Text(item.name),
-                    subtitle: item.description == null
-                        ? null
-                        : CardContent(item.description!),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => CardListScreen(theme: item),
+                  },
+                  child: Card(
+                    elevation: 0,
+                    color: Theme.of(context).colorScheme.surfaceContainerLow,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: BorderSide(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .outlineVariant
+                            .withValues(alpha: 0.4),
+                      ),
+                    ),
+                    child: Semantics(
+                      hint: 'Opens the theme. Swipe left to rename; '
+                          'swipe right to delete.',
+                      child: ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: Theme.of(context)
+                              .colorScheme
+                              .secondaryContainer,
+                          foregroundColor: Theme.of(context)
+                              .colorScheme
+                              .onSecondaryContainer,
+                          child: const Icon(Icons.folder_outlined),
+                        ),
+                        title: Text(
+                          item.name,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: item.description == null
+                            ? null
+                            : CardContent(item.description!),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => CardListScreen(theme: item),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -280,7 +338,15 @@ class _EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Icon(icon, size: 48, color: theme.colorScheme.outline),
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest
+                    .withValues(alpha: 0.5),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 48, color: theme.colorScheme.primary),
+            ),
             const SizedBox(height: 16),
             Text(title, style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
@@ -570,9 +636,12 @@ class _SwipeBackground extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: color,
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(16),
+      ),
       alignment: alignment,
-      padding: const EdgeInsets.symmetric(horizontal: 20),
+      padding: const EdgeInsets.symmetric(horizontal: 24),
       child: Icon(icon, color: Colors.white),
     );
   }

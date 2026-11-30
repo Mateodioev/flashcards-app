@@ -39,110 +39,212 @@ class SettingsScreen extends ConsumerWidget {
           ),
         ),
         data: (value) => ListView(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
           children: <Widget>[
             const _SectionHeader('Appearance'),
-            // `RadioListTile.groupValue`/`onChanged` are deprecated in this
-            // Flutter; the group now owns the selection and the tiles only
-            // declare their own value.
-            RadioGroup<AppThemeMode>(
-              groupValue: value.themeMode,
-              onChanged: (selected) async {
-                if (selected == null) return;
-                await _setTheme(ref, selected);
-              },
+            Card(
+              elevation: 0,
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(
+                  color: Theme.of(context)
+                      .colorScheme
+                      .outlineVariant
+                      .withValues(alpha: 0.4),
+                ),
+              ),
+              child: RadioGroup<AppThemeMode>(
+                groupValue: value.themeMode,
+                onChanged: (selected) async {
+                  if (selected == null) return;
+                  await _setTheme(ref, selected);
+                },
+                child: Column(
+                  children: <Widget>[
+                    for (final mode in AppThemeMode.values)
+                      RadioListTile<AppThemeMode>(
+                        dense: true,
+                        value: mode,
+                        title: Text(_themeLabel(mode)),
+                        subtitle: mode == AppThemeMode.system
+                            ? const Text('Follows your device setting')
+                            : null,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            const _SectionHeader('Scheduling'),
+            Card(
+              elevation: 0,
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(
+                  color: Theme.of(context)
+                      .colorScheme
+                      .outlineVariant
+                      .withValues(alpha: 0.4),
+                ),
+              ),
+              child: ListTile(
+                leading: const Icon(Icons.schedule_outlined),
+                title: const Text('Day starts at'),
+                subtitle: Text(
+                  '${value.dayCutoffHour.toString().padLeft(2, '0')}:00 — a '
+                  'review before this still counts as the previous day',
+                ),
+                trailing: const Icon(Icons.edit_outlined),
+                onTap: () =>
+                    _changeDayCutoff(context, ref, value.dayCutoffHour),
+              ),
+            ),
+            const SizedBox(height: 6),
+            const _SectionHeader('Onboarding'),
+            Card(
+              elevation: 0,
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(
+                  color: Theme.of(context)
+                      .colorScheme
+                      .outlineVariant
+                      .withValues(alpha: 0.4),
+                ),
+              ),
               child: Column(
                 children: <Widget>[
-                  for (final mode in AppThemeMode.values)
-                    RadioListTile<AppThemeMode>(
-                      value: mode,
-                      title: Text(_themeLabel(mode)),
-                      subtitle: mode == AppThemeMode.system
-                          ? const Text('Follows your device setting')
-                          : null,
+                  ListTile(
+                    enabled: false,
+                    leading: const Icon(Icons.psychology_outlined),
+                    title: const Text('Working memory span'),
+                    subtitle: Text(
+                      value.memorySpan == null
+                          ? 'Not measured — run onboarding'
+                          : '${value.memorySpan} items — measured during '
+                              'onboarding',
                     ),
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.replay_outlined),
+                    title: const Text('Run onboarding again'),
+                    subtitle: const Text(
+                      'Re-measure your memory span and calibration',
+                    ),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const OnboardingScreen(isRerun: true),
+                      ),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    value: value.forcedGenerationBarrier,
+                    onChanged: (enabled) => _setBarrier(ref, enabled),
+                    title: const Text('Require recall before revealing'),
+                    subtitle: const Text(
+                      'The answer stays hidden until you attempt it. '
+                      'Useful if you tend to recognise answers without '
+                      'recalling them.',
+                    ),
+                  ),
                 ],
               ),
             ),
-            const Divider(),
-            const _SectionHeader('Scheduling'),
-            ListTile(
-              title: const Text('Day starts at'),
-              subtitle: Text(
-                '${value.dayCutoffHour.toString().padLeft(2, '0')}:00 — a '
-                'review before this still counts as the previous day',
-              ),
-              trailing: const Icon(Icons.edit_outlined),
-              onTap: () =>
-                  _changeDayCutoff(context, ref, value.dayCutoffHour),
-            ),
-            const Divider(),
-            const _SectionHeader('Onboarding'),
-            // Display-only on purpose: the span is measured by onboarding so
-            // learners cannot fudge their own capacity. `enabled: false`
-            // renders it clearly non-interactive, unlike the surrounding rows.
-            ListTile(
-              enabled: false,
-              title: const Text('Working memory span'),
-              subtitle: Text(
-                value.memorySpan == null
-                    ? 'Not measured — run onboarding'
-                    : '${value.memorySpan} items — measured during onboarding',
-              ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.replay_outlined),
-              title: const Text('Run onboarding again'),
-              subtitle: const Text(
-                'Re-measure your memory span and calibration',
-              ),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const OnboardingScreen(isRerun: true),
-                ),
-              ),
-            ),
-            SwitchListTile(
-              value: value.forcedGenerationBarrier,
-              onChanged: (enabled) => _setBarrier(ref, enabled),
-              title: const Text('Require recall before revealing'),
-              subtitle: const Text(
-                'The answer stays hidden until you attempt it. Useful if you '
-                'tend to recognise answers without recalling them.',
-              ),
-            ),
-            const Divider(),
+            const SizedBox(height: 6),
             const _SectionHeader('Reminders'),
-            ListTile(
-              leading: const Icon(Icons.alarm_outlined),
-              title: const Text('Study reminders'),
-              subtitle: const Text(
-                'Daily reminders for everything, a course, or a theme',
+            Card(
+              elevation: 0,
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(
+                  color: Theme.of(context)
+                      .colorScheme
+                      .outlineVariant
+                      .withValues(alpha: 0.4),
+                ),
               ),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const ReminderSettingsScreen(),
+              child: ListTile(
+                leading: const Icon(Icons.alarm_outlined),
+                title: const Text('Study reminders'),
+                subtitle: const Text(
+                  'Daily reminders for everything, a course, or a theme',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const ReminderSettingsScreen(),
+                  ),
                 ),
               ),
             ),
-            const Divider(),
+            const SizedBox(height: 6),
             const _SectionHeader('Backup'),
-            const BackupSection(),
-            const Divider(),
+            Card(
+              elevation: 0,
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(
+                  color: Theme.of(context)
+                      .colorScheme
+                      .outlineVariant
+                      .withValues(alpha: 0.4),
+                ),
+              ),
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: BackupSection(),
+              ),
+            ),
+            const SizedBox(height: 6),
             const _SectionHeader('AI import'),
-            ListTile(
-              title: const Text('Image to flashcards'),
-              subtitle: Text(_aiSubtitle(value)),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const AiSettingsScreen(),
+            Card(
+              elevation: 0,
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(
+                  color: Theme.of(context)
+                      .colorScheme
+                      .outlineVariant
+                      .withValues(alpha: 0.4),
+                ),
+              ),
+              child: ListTile(
+                leading: const Icon(Icons.auto_awesome_outlined),
+                title: const Text('Image to flashcards'),
+                subtitle: Text(_aiSubtitle(value)),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const AiSettingsScreen(),
+                  ),
                 ),
               ),
             ),
-            const Divider(),
+            const SizedBox(height: 6),
             const _SectionHeader('About'),
-            const _AboutTile(),
+            Card(
+              elevation: 0,
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(
+                  color: Theme.of(context)
+                      .colorScheme
+                      .outlineVariant
+                      .withValues(alpha: 0.4),
+                ),
+              ),
+              child: const _AboutTile(),
+            ),
+            const SizedBox(height: 16),
           ],
         ),
       ),
@@ -282,11 +384,12 @@ class _SectionHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      padding: const EdgeInsets.fromLTRB(4, 10, 4, 4),
       child: Text(
         title,
         style: theme.textTheme.labelLarge?.copyWith(
           color: theme.colorScheme.primary,
+          fontWeight: FontWeight.bold,
         ),
       ),
     );

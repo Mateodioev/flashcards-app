@@ -104,17 +104,34 @@ class _CardSearchScreenState extends ConsumerState<CardSearchScreen> {
             child: Text('No results for "${_controller.text.trim()}"'),
           );
         }
-        return ListView.separated(
+        return ListView.builder(
           itemCount: list.length,
-          separatorBuilder: (context, index) => const Divider(height: 1),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           itemBuilder: (context, index) {
             final result = list[index];
-            return ListTile(
-              onTap: () => _openEditor(context, result),
-              // Front renders through CardContent, so LaTeX previews in the
-              // result instead of showing raw dollar signs.
-              title: CardContent(result.card.front),
-              subtitle: Text('${result.courseName} › ${result.theme.name}'),
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Card(
+                elevation: 0,
+                color: Theme.of(context).colorScheme.surfaceContainerLow,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  side: BorderSide(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .outlineVariant
+                        .withValues(alpha: 0.4),
+                  ),
+                ),
+                child: ListTile(
+                  onTap: () => _openEditor(context, result),
+                  // Front renders through CardContent, so LaTeX previews in the
+                  // result instead of showing raw dollar signs.
+                  title: CardContent(result.card.front),
+                  subtitle: Text('${result.courseName} › ${result.theme.name}'),
+                  trailing: const Icon(Icons.chevron_right),
+                ),
+              ),
             );
           },
         );
@@ -244,7 +261,19 @@ class _IdleState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Icon(Icons.search, size: 48, color: theme.colorScheme.outline),
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest
+                    .withValues(alpha: 0.5),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.search,
+                size: 48,
+                color: theme.colorScheme.primary,
+              ),
+            ),
             const SizedBox(height: 16),
             Text('Search your cards', style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),

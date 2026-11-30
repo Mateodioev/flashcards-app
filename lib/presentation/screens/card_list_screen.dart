@@ -55,21 +55,62 @@ class CardListScreen extends ConsumerWidget {
               onAdd: () => _openEditor(context, ref, theme, null),
             );
           }
-          return ListView.separated(
+          return ListView.builder(
             itemCount: list.length,
-            separatorBuilder: (context, index) => const Divider(height: 1),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             itemBuilder: (context, index) {
               final card = list[index];
-              return ListTile(
-                onTap: () => _openEditor(context, ref, theme, card),
-                // Both sides render through CardContent, so LaTeX previews
-                // correctly in the list instead of showing raw dollar signs.
-                title: CardContent(card.front),
-                subtitle: CardContent(
-                  card.back,
-                  textStyle: Theme.of(context).textTheme.bodySmall,
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Card(
+                  elevation: 0,
+                  color: Theme.of(context).colorScheme.surfaceContainerLow,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: BorderSide(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .outlineVariant
+                          .withValues(alpha: 0.4),
+                    ),
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () => _openEditor(context, ref, theme, card),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          // Both sides render through CardContent, so LaTeX
+                          // previews correctly in the list instead of showing
+                          // raw dollar signs.
+                          CardContent(
+                            card.front,
+                            textStyle: Theme.of(context)
+                                .textTheme
+                                .titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Divider(
+                              height: 1,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .outlineVariant
+                                  .withValues(alpha: 0.3),
+                            ),
+                          ),
+                          CardContent(
+                            card.back,
+                            textStyle: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
-                isThreeLine: true,
               );
             },
           );
@@ -93,10 +134,18 @@ class _EmptyCards extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Icon(
-              Icons.style_outlined,
-              size: 48,
-              color: theme.colorScheme.outline,
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest
+                    .withValues(alpha: 0.5),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.style_outlined,
+                size: 48,
+                color: theme.colorScheme.primary,
+              ),
             ),
             const SizedBox(height: 16),
             Text('No cards yet', style: theme.textTheme.titleMedium),

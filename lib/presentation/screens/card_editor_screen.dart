@@ -263,33 +263,39 @@ class _Preview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(8),
+    return Card(
+      elevation: 0,
+      color: theme.colorScheme.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
+        ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            title,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.outline,
-            ),
-          ),
-          const SizedBox(height: 8),
-          if (source.trim().isEmpty)
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
             Text(
-              'Nothing to preview yet.',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.outline,
+              title,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w600,
               ),
-            )
-          else
-            CardContent(source),
-        ],
+            ),
+            const SizedBox(height: 8),
+            if (source.trim().isEmpty)
+              Text(
+                'Nothing to preview yet.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.outline,
+                ),
+              )
+            else
+              CardContent(source),
+          ],
+        ),
       ),
     );
   }
@@ -301,32 +307,48 @@ class _SyntaxHelp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Text('Math syntax', style: theme.textTheme.titleSmall),
-        const SizedBox(height: 8),
-        const CardContent(r'inline  $\frac{1}{2}$'),
-        const SizedBox(height: 4),
-        const CardContent(r'display $$\sum_{i=1}^{n} x_i$$'),
-        const SizedBox(height: 4),
-        const CardContent(r'literal dollar  \$5'),
-        const SizedBox(height: 8),
-        Text(
-          'An unclosed dollar is shown as text, so prices are never swallowed.',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.outline,
-          ),
+    return Card(
+      elevation: 0,
+      color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              'Math syntax',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 12),
+            const CardContent(r'inline  $\frac{1}{2}$'),
+            const SizedBox(height: 6),
+            const CardContent(r'display $$\sum_{i=1}^{n} x_i$$'),
+            const SizedBox(height: 6),
+            const CardContent(r'literal dollar  \$5'),
+            const SizedBox(height: 10),
+            Text(
+              'An unclosed dollar is shown as text, '
+              'so prices are never swallowed.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.outline,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Parsed as ${parseMathSegments(r'$x$').length} segments for '
+              '${hasMath(r'$x$') ? 'math' : 'text'} input.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.outline,
+              ),
+            ),
+          ],
         ),
-        const SizedBox(height: 12),
-        Text(
-          'Parsed as ${parseMathSegments(r'$x$').length} segments for '
-          '${hasMath(r'$x$') ? 'math' : 'text'} input.',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.outline,
-          ),
-        ),
-      ],
+      ),
     );
   }
 }

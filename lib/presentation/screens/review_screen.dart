@@ -1,3 +1,4 @@
+import 'package:flashcards2/core/theme.dart';
 import 'package:flashcards2/domain/entities/scheduling.dart' as domain;
 import 'package:flashcards2/domain/enums.dart';
 import 'package:flashcards2/domain/scheduling/fsrs5.dart';
@@ -163,6 +164,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
 
   Widget _buildCard(BuildContext context) {
     final cardAsync = ref.watch(cardByIdProvider(_current.cardId));
+    final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
       appBar: AppBar(
@@ -171,6 +173,15 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           icon: const Icon(Icons.close),
           onPressed: () => _confirmEndSession(context),
           tooltip: 'End session',
+        ),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(4),
+          child: LinearProgressIndicator(
+            value: widget.items.isEmpty
+                ? 0
+                : (_index + 1) / widget.items.length,
+            backgroundColor: scheme.surfaceContainerHighest,
+          ),
         ),
       ),
       body: cardAsync.when(
@@ -185,36 +196,55 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
             children: <Widget>[
               Expanded(
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      if (_current.isNew) const _NewBadge(),
-                      CardContent(
-                        card.front,
-                        textStyle: Theme.of(context).textTheme.titleLarge,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 16,
+                  ),
+                  child: Card(
+                    elevation: 0,
+                    color: scheme.surfaceContainerLow,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: BorderSide(
+                        color: scheme.outlineVariant.withValues(alpha: 0.5),
                       ),
-                      if (widget.barrierEnabled && !_revealed) ...<Widget>[
-                        const SizedBox(height: 24),
-                        _RecallField(
-                          controller: _recall,
-                          attemptedAloud: _attemptedAloud,
-                          onChanged: () => setState(() {}),
-                          onAnsweredAloud: () => setState(
-                            () => _attemptedAloud = !_attemptedAloud,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          if (_current.isNew) const _NewBadge(),
+                          CardContent(
+                            card.front,
+                            textStyle: Theme.of(context).textTheme.titleLarge,
                           ),
-                        ),
-                      ],
-                      if (_revealed) ...<Widget>[
-                        const Divider(height: 48),
-                        CardContent(card.back),
-                        const SizedBox(height: 16),
-                        _SelfCheckHint(
-                          attempted: _attempted,
-                          recall: _recall.text,
-                        ),
-                      ],
-                    ],
+                          if (widget.barrierEnabled && !_revealed) ...<Widget>[
+                            const SizedBox(height: 24),
+                            _RecallField(
+                              controller: _recall,
+                              attemptedAloud: _attemptedAloud,
+                              onChanged: () => setState(() {}),
+                              onAnsweredAloud: () => setState(
+                                () => _attemptedAloud = !_attemptedAloud,
+                              ),
+                            ),
+                          ],
+                          if (_revealed) ...<Widget>[
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 24),
+                              child: Divider(height: 1),
+                            ),
+                            CardContent(card.back),
+                            const SizedBox(height: 16),
+                            _SelfCheckHint(
+                              attempted: _attempted,
+                              recall: _recall.text,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -328,15 +358,17 @@ class _NewBadge extends StatelessWidget {
       child: Align(
         alignment: Alignment.centerLeft,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
           decoration: BoxDecoration(
             color: scheme.secondaryContainer,
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(8),
           ),
           child: Text(
             'New',
-            style: Theme.of(context).textTheme.labelSmall
-                ?.copyWith(color: scheme.onSecondaryContainer),
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: scheme.onSecondaryContainer,
+                  fontWeight: FontWeight.bold,
+                ),
           ),
         ),
       ),
@@ -501,14 +533,44 @@ class _RatingButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final ratingColors =
+        Theme.of(context).extension<RatingColors>() ?? RatingColors.fallback;
+
+    final (bg, fg) = switch (rating) {
+      Rating.again => (ratingColors.again, ratingColors.againForeground),
+      Rating.hard => (ratingColors.hard, ratingColors.hardForeground),
+      Rating.good => (ratingColors.good, ratingColors.goodForeground),
+      Rating.easy => (ratingColors.easy, ratingColors.easyForeground),
+    };
+
     return OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        backgroundColor: bg,
+        foregroundColor: fg,
+        side: BorderSide(color: fg.withValues(alpha: 0.3)),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+      ),
       onPressed: onPressed,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Text(_labels[rating]!, textAlign: TextAlign.center),
-          if (preview != null)
-            Text(preview!, style: Theme.of(context).textTheme.labelSmall),
+          Text(
+            _labels[rating]!,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          if (preview != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              preview!,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: fg.withValues(alpha: 0.8),
+                  ),
+            ),
+          ],
         ],
       ),
     );
@@ -528,37 +590,118 @@ class _SessionSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final lapses = ratings.where((r) => r == Rating.again).length;
+    final ratingColors =
+        theme.extension<RatingColors>() ?? RatingColors.fallback;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Session complete')),
       body: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            Text(
-              '${ratings.length} reviewed',
-              style: theme.textTheme.titleLarge,
-            ),
-            const SizedBox(height: 16),
-            for (final rating in Rating.values)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Row(
+            Card(
+              elevation: 0,
+              color: theme.colorScheme.surfaceContainerLow,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(
+                  color:
+                      theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    SizedBox(
-                      width: 80,
-                      child: Text(_RatingButton._labels[rating]!),
+                    Text(
+                      '${ratings.length} reviewed',
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
-                    Text('${ratings.where((r) => r == rating).length}'),
+                    const SizedBox(height: 16),
+                    for (final rating in Rating.values)
+                      Builder(
+                        builder: (context) {
+                          final (bg, fg) = switch (rating) {
+                            Rating.again => (
+                              ratingColors.again,
+                              ratingColors.againForeground,
+                            ),
+                            Rating.hard => (
+                              ratingColors.hard,
+                              ratingColors.hardForeground,
+                            ),
+                            Rating.good => (
+                              ratingColors.good,
+                              ratingColors.goodForeground,
+                            ),
+                            Rating.easy => (
+                              ratingColors.easy,
+                              ratingColors.easyForeground,
+                            ),
+                          };
+                          final count =
+                              ratings.where((r) => r == rating).length;
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Row(
+                              children: <Widget>[
+                                Container(
+                                  width: 80,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: bg,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    _RatingButton._labels[rating]!,
+                                    style: TextStyle(
+                                      color: fg,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Text(
+                                  '$count',
+                                  style: theme.textTheme.bodyLarge?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
                   ],
                 ),
               ),
+            ),
             const SizedBox(height: 24),
             if (lapses == 0 && ratings.isNotEmpty)
-              Text(
-                'Nothing came back as forgotten. Intervals will stretch.',
-                style: theme.textTheme.bodyMedium,
+              Card(
+                elevation: 0,
+                color:
+                    theme.colorScheme.secondaryContainer.withValues(alpha: 0.4),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    'Nothing came back as forgotten. Intervals will stretch.',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSecondaryContainer,
+                    ),
+                  ),
+                ),
               ),
             const Spacer(),
             SizedBox(
