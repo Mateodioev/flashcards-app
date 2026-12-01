@@ -1,17 +1,36 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flashcards2/data/database.dart';
+import 'package:flashcards2/data/repositories/drift_card_repository.dart';
 import 'package:flashcards2/data/repositories/drift_settings_repository.dart';
+import 'package:flashcards2/domain/entities/card_search.dart';
 import 'package:flashcards2/domain/entities/course.dart';
 import 'package:flashcards2/domain/entities/scheduling.dart';
 import 'package:flashcards2/domain/entities/theme.dart' as domain;
 import 'package:flashcards2/domain/enums.dart';
+import 'package:flashcards2/domain/repositories/card_repository.dart';
 import 'package:flashcards2/presentation/providers.dart';
 import 'package:flashcards2/presentation/screens/card_list_screen.dart';
 import 'package:flashcards2/presentation/screens/course_list_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _CountingCardRepository extends DriftCardRepository {
+  new(super.db);
+
+  int contextReads = 0;
+  int? lastCourseId;
+  int? lastThemeId;
+
+  @override
+  Future<List<ScopedCard>> findCardsWithContext({int? courseId, int? themeId}) {
+    contextReads++;
+    lastCourseId = courseId;
+    lastThemeId = themeId;
+    return super.findCardsWithContext(courseId: courseId, themeId: themeId);
+  }
+}
 
 /// Course-level `Study` behaviour against a real in-memory database.
 void main() {
@@ -92,16 +111,24 @@ void main() {
     return id;
   }
 
-  Widget themeApp(domain.Theme theme) {
+  Widget themeApp(domain.Theme theme, {CardRepository? cardRepository}) {
     return ProviderScope(
-      overrides: [databaseProvider.overrideWithValue(db)],
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        if (cardRepository != null)
+          cardRepositoryProvider.overrideWithValue(cardRepository),
+      ],
       child: MaterialApp(home: CardListScreen(theme: theme)),
     );
   }
 
-  Widget app(Course course) {
+  Widget app(Course course, {CardRepository? cardRepository}) {
     return ProviderScope(
-      overrides: [databaseProvider.overrideWithValue(db)],
+      overrides: [
+        databaseProvider.overrideWithValue(db),
+        if (cardRepository != null)
+          cardRepositoryProvider.overrideWithValue(cardRepository),
+      ],
       child: MaterialApp(home: ThemeListScreen(course: course)),
     );
   }
@@ -111,6 +138,7 @@ void main() {
   ) async {
     final course = await seedCourse(mode: InterleaveMode.interleaved);
     final (themeA, themeB) = await seedThemes(course.id);
+    final repository = _CountingCardRepository(db);
 
     final a1 = await newCard(themeA.id, 'a-front-1');
     final a2 = await newCard(themeA.id, 'a-front-2');
@@ -128,7 +156,7 @@ void main() {
           );
     }
 
-    await tester.pumpWidget(app(course));
+    await tester.pumpWidget(app(course, cardRepository: repository));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Study'));
@@ -136,7 +164,13 @@ void main() {
 
     // Interleaved due order: a1 (theme A), then b1 (theme B), then a2.
     expect(find.text('a-front-1'), findsOneWidget);
+    expect(find.text('Theme A'), findsOneWidget);
+    expect(find.text('Course'), findsNothing);
+    expect(find.text('Course › Theme A'), findsNothing);
     expect(find.text('1 of 3'), findsOneWidget);
+    expect(repository.contextReads, 1);
+    expect(repository.lastCourseId, course.id);
+    expect(repository.lastThemeId, isNull);
 
     await tester.tap(find.text('Show answer'));
     await tester.pumpAndSettle();
@@ -144,6 +178,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('b-front-1'), findsOneWidget);
+    expect(find.text('Theme B'), findsOneWidget);
+    expect(find.text('Theme A'), findsNothing);
+    expect(find.text('Course'), findsNothing);
     expect(find.text('2 of 3'), findsOneWidget);
   });
 
@@ -231,11 +268,12 @@ void main() {
   ) async {
     final course = await seedCourse();
     final (themeA, themeB) = await seedThemes(course.id);
+    final repository = _CountingCardRepository(db);
 
     await dueCard(themeA.id, 'theme-a-due');
     await dueCard(themeB.id, 'theme-b-due');
 
-    await tester.pumpWidget(themeApp(themeA));
+    await tester.pumpWidget(themeApp(themeA, cardRepository: repository));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Study'));
@@ -243,6 +281,9 @@ void main() {
 
     expect(find.text('theme-a-due'), findsOneWidget);
     expect(find.text('theme-b-due'), findsNothing);
+    expect(find.text('Theme A'), findsNothing);
+    expect(find.text('Course › Theme A'), findsNothing);
     expect(find.text('1 of 1'), findsOneWidget);
+    expect(repository.contextReads, 0);
   });
 }

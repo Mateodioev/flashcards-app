@@ -85,6 +85,7 @@ void main() {
 
     // Ascending course id: course A's block leads, then course B.
     expect(find.text('a-due'), findsOneWidget);
+    expect(find.text('Course A › Theme A'), findsOneWidget);
     expect(find.text('1 of 2'), findsOneWidget);
 
     await tester.tap(find.text('Show answer'));
@@ -93,6 +94,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('b-due'), findsOneWidget);
+    expect(find.text('Course B › Theme B'), findsOneWidget);
+    expect(find.text('Course A › Theme A'), findsNothing);
     expect(find.text('2 of 2'), findsOneWidget);
   });
 

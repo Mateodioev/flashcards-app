@@ -42,7 +42,12 @@ void main() {
     return (themeId, ids);
   }
 
-  Widget app({required List<SessionItem> items, bool barrier = false}) {
+  Widget app({
+    required List<SessionItem> items,
+    bool barrier = false,
+    ReviewScope scope = ReviewScope.theme,
+    Map<int, ReviewCardContext> cardContexts = const <int, ReviewCardContext>{},
+  }) {
     return ProviderScope(
       overrides: [databaseProvider.overrideWithValue(db)],
       child: MaterialApp(
@@ -50,6 +55,8 @@ void main() {
           items: items,
           scheduler: Scheduler(),
           barrierEnabled: barrier,
+          scope: scope,
+          cardContexts: cardContexts,
         ),
       ),
     );
@@ -74,6 +81,27 @@ void main() {
     expect(find.text('front 0'), findsOneWidget);
     expect(find.text('back 0'), findsNothing);
     expect(find.text('Show answer'), findsOneWidget);
+  });
+
+  testWidgets('missing global context metadata does not block the card', (
+    tester,
+  ) async {
+    final (themeId, ids) = await seedCards(1);
+    await tester.pumpWidget(
+      app(
+        items: [
+          SessionItem(
+            entry: DueEntrySamples.of(ids.first, themeId),
+            isNew: true,
+          ),
+        ],
+        scope: ReviewScope.global,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('front 0'), findsOneWidget);
+    expect(find.text('Course › Theme'), findsNothing);
   });
 
   testWidgets('rating controls appear only after revealing', (tester) async {

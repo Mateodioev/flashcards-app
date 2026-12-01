@@ -9,6 +9,17 @@ import 'package:flashcards2/presentation/widgets/card_content.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+/// Determines which ownership context helps locate the current card.
+enum ReviewScope { global, course, theme }
+
+/// Course and theme names resolved once when a study session is launched.
+class ReviewCardContext {
+  const new({required this.courseName, required this.themeName});
+
+  final String courseName;
+  final String themeName;
+}
+
 /// Runs one review session, then shows an honest summary.
 ///
 /// One card at a time, single focus. The rating controls stay hidden until the
@@ -19,10 +30,14 @@ class ReviewScreen extends ConsumerStatefulWidget {
     required this.items,
     required this.scheduler,
     required this.barrierEnabled,
+    this.scope = ReviewScope.theme,
+    this.cardContexts = const <int, ReviewCardContext>{},
     super.key,
   });
 
   final List<SessionItem> items;
+  final ReviewScope scope;
+  final Map<int, ReviewCardContext> cardContexts;
 
   /// Injected so a session can be driven with a fixed clock in tests.
   final Scheduler scheduler;
@@ -53,6 +68,16 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
   Map<Rating, String>? _previews;
 
   SessionItem get _current => widget.items[_index];
+
+  String? get _currentContextLabel {
+    final context = widget.cardContexts[_current.cardId];
+    if (context == null) return null;
+    return switch (widget.scope) {
+      ReviewScope.global => '${context.courseName} › ${context.themeName}',
+      ReviewScope.course => context.themeName,
+      ReviewScope.theme => null,
+    };
+  }
 
   bool get _isLast => _index == widget.items.length - 1;
 
@@ -192,6 +217,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
           if (card == null) {
             return const Center(child: Text('Card no longer exists.'));
           }
+          final contextLabel = _currentContextLabel;
           return Column(
             children: <Widget>[
               Expanded(
@@ -214,6 +240,14 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: <Widget>[
+                          if (contextLabel != null) ...<Widget>[
+                            Text(
+                              contextLabel,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: scheme.onSurfaceVariant),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
                           if (_current.isNew) const _NewBadge(),
                           CardContent(
                             card.front,
@@ -366,9 +400,9 @@ class _NewBadge extends StatelessWidget {
           child: Text(
             'New',
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: scheme.onSecondaryContainer,
-                  fontWeight: FontWeight.bold,
-                ),
+              color: scheme.onSecondaryContainer,
+              fontWeight: FontWeight.bold,
+            ),
           ),
         ),
       ),
@@ -549,9 +583,7 @@ class _RatingButton extends StatelessWidget {
         foregroundColor: fg,
         side: BorderSide(color: fg.withValues(alpha: 0.3)),
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
       onPressed: onPressed,
       child: Column(
@@ -566,9 +598,8 @@ class _RatingButton extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               preview!,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: fg.withValues(alpha: 0.8),
-                  ),
+              style: Theme.of(context).textTheme.labelSmall
+                  ?.copyWith(color: fg.withValues(alpha: 0.8)),
             ),
           ],
         ],
@@ -606,8 +637,9 @@ class _SessionSummary extends StatelessWidget {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(16),
                 side: BorderSide(
-                  color:
-                      theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
+                  color: theme.colorScheme.outlineVariant.withValues(
+                    alpha: 0.5,
+                  ),
                 ),
               ),
               child: Padding(
@@ -643,8 +675,9 @@ class _SessionSummary extends StatelessWidget {
                               ratingColors.easyForeground,
                             ),
                           };
-                          final count =
-                              ratings.where((r) => r == rating).length;
+                          final count = ratings
+                              .where((r) => r == rating)
+                              .length;
                           return Padding(
                             padding: const EdgeInsets.symmetric(vertical: 4),
                             child: Row(
@@ -688,8 +721,9 @@ class _SessionSummary extends StatelessWidget {
             if (lapses == 0 && ratings.isNotEmpty)
               Card(
                 elevation: 0,
-                color:
-                    theme.colorScheme.secondaryContainer.withValues(alpha: 0.4),
+                color: theme.colorScheme.secondaryContainer.withValues(
+                  alpha: 0.4,
+                ),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),

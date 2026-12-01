@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flashcards2/domain/entities/course.dart';
 import 'package:flashcards2/domain/entities/theme.dart' as domain;
 import 'package:flashcards2/domain/onboarding/memory_span.dart';
+import 'package:flashcards2/domain/repositories/card_repository.dart';
 import 'package:flashcards2/domain/scheduling/fsrs6_adapter.dart';
 import 'package:flashcards2/domain/scheduling/global_session.dart';
 import 'package:flashcards2/domain/scheduling/scheduler.dart';
@@ -25,6 +26,20 @@ SchedulerConfig productionSchedulerConfig({required int dayCutoffHour}) {
     dayCutoffHour: dayCutoffHour,
     memoryEngine: Fsrs6SchedulerAdapter(),
   );
+}
+
+Future<Map<int, ReviewCardContext>> _loadReviewContexts(
+  CardRepository repository, {
+  int? courseId,
+}) async {
+  final cards = await repository.findCardsWithContext(courseId: courseId);
+  return <int, ReviewCardContext>{
+    for (final scoped in cards)
+      scoped.card.id: ReviewCardContext(
+        courseName: scoped.courseName,
+        themeName: scoped.theme.name,
+      ),
+  };
 }
 
 /// Builds and opens one study session.
@@ -85,6 +100,11 @@ Future<void> startStudySession({
     return;
   }
 
+  final cardContexts = theme == null
+      ? await _loadReviewContexts(cardRepository, courseId: course.id)
+      : const <int, ReviewCardContext>{};
+  if (!context.mounted) return;
+
   await Navigator.of(context).push<void>(
     MaterialPageRoute<void>(
       builder: (_) => ReviewScreen(
@@ -93,6 +113,8 @@ Future<void> startStudySession({
           productionSchedulerConfig(dayCutoffHour: settings.dayCutoffHour),
         ),
         barrierEnabled: settings.forcedGenerationBarrier,
+        scope: theme == null ? ReviewScope.course : ReviewScope.theme,
+        cardContexts: cardContexts,
       ),
     ),
   );
@@ -170,6 +192,9 @@ Future<void> startGlobalStudySession({
     return;
   }
 
+  final cardContexts = await _loadReviewContexts(cardRepository);
+  if (!context.mounted) return;
+
   await Navigator.of(context).push<void>(
     MaterialPageRoute<void>(
       builder: (_) => ReviewScreen(
@@ -178,6 +203,8 @@ Future<void> startGlobalStudySession({
           productionSchedulerConfig(dayCutoffHour: settings.dayCutoffHour),
         ),
         barrierEnabled: settings.forcedGenerationBarrier,
+        scope: ReviewScope.global,
+        cardContexts: cardContexts,
       ),
     ),
   );
