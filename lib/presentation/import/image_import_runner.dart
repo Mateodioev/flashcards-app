@@ -12,10 +12,15 @@ Future<DraftParseResult> _parseResponse(IsolateRunner runner, String body) =>
 
 /// The per-attempt image input; this value is not retained in queue state.
 class ImageImportSource {
-  const new({required this.bytes, required this.mimeType});
+  const new({
+    required this.bytes,
+    required this.mimeType,
+    this.fileName = 'image',
+  });
 
   final List<int> bytes;
   final String mimeType;
+  final String fileName;
 }
 
 /// A processing failure whose message can safely be shown to the learner.
