@@ -57,7 +57,10 @@ class _ImageImportScreenState extends ConsumerState<ImageImportScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          leading: BackButton(onPressed: () => _close(queue)),
+          leading: BackButton(
+            key: const ValueKey('image-import-back'),
+            onPressed: () => _close(queue),
+          ),
           title: const Text('Import from image'),
         ),
         body: switch (_stage) {
@@ -314,6 +317,20 @@ class _ImageImportScreenState extends ConsumerState<ImageImportScreen> {
     ImageImportJobStatus.failed => 'Needs attention',
   };
 
+  int _remainingImageCapacity() {
+    final sourceJobs = ref
+        .read(imageImportControllerProvider)
+        .jobs
+        .where(
+          (job) =>
+              job.status == ImageImportJobStatus.queued ||
+              job.status == ImageImportJobStatus.processing ||
+              (job.status == ImageImportJobStatus.failed && !job.saveFailed),
+        )
+        .length;
+    return ImageImportController.maxPendingImages - sourceJobs;
+  }
+
   Future<void> _review(ImageImportJob job) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
@@ -354,12 +371,26 @@ class _ImageImportScreenState extends ConsumerState<ImageImportScreen> {
         return;
       }
 
+      final remainingCapacity = _remainingImageCapacity();
+      if (remainingCapacity == 0) {
+        setState(() {
+          _error = 'Finish processing the current images before adding more.';
+        });
+        return;
+      }
       final files = await _picker.pickMultiImage(
         maxWidth: 1600,
         maxHeight: 1600,
         imageQuality: 85,
       );
       if (files.isEmpty || !mounted) return;
+      if (files.length > remainingCapacity) {
+        setState(() {
+          _error =
+              'You can add up to $remainingCapacity more images at a time.';
+        });
+        return;
+      }
       final sources = <ImageImportSource>[];
       for (final file in files) {
         sources.add(

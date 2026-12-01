@@ -254,6 +254,25 @@ void main() {
     expect(jobs()[1].drafts.single.front, 'second');
   });
 
+  test('excess unprocessed sources are rejected before changing the queue', () {
+    enqueue(ImageImportController.maxPendingImages);
+    final selected = container.read(imageImportControllerProvider);
+
+    expect(
+      () => controller().enqueue(
+        theme: _theme,
+        sources: const <ImageImportSource>[
+          ImageImportSource(bytes: <int>[99], mimeType: 'image/png'),
+        ],
+      ),
+      throwsArgumentError,
+    );
+    expect(
+      identical(container.read(imageImportControllerProvider), selected),
+      isTrue,
+    );
+  });
+
   test('empty enqueue and cross-theme rejection preserve the snapshot', () {
     final initial = container.read(imageImportControllerProvider);
     controller().enqueue(theme: _theme, sources: const <ImageImportSource>[]);

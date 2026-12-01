@@ -44,6 +44,8 @@ class ImageImportQueueState {
 /// FIFO image processing with bounded concurrency and independent job outcomes.
 @riverpod
 class ImageImportController extends _$ImageImportController {
+  /// Maximum source-bearing jobs retained before another selection can start.
+  static const int maxPendingImages = 10;
   static const int _maxActive = 2;
 
   final _sources = <int, ImageImportSource>{};
@@ -76,6 +78,11 @@ class ImageImportController extends _$ImageImportController {
     final selectedTheme = state.theme;
     if (selectedTheme != null && selectedTheme.id != theme.id) {
       throw ArgumentError('An import batch cannot change themes.');
+    }
+    if (_sources.length + sources.length > maxPendingImages) {
+      throw ArgumentError(
+        'At most $maxPendingImages unprocessed images can be held at a time.',
+      );
     }
 
     final additions = <ImageImportJob>[];

@@ -5,11 +5,15 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flashcards2/data/ai/openai_compatible_client.dart';
 import 'package:flashcards2/data/database.dart';
+import 'package:flashcards2/data/repositories/drift_card_repository.dart';
 import 'package:flashcards2/data/repositories/drift_settings_repository.dart';
 import 'package:flashcards2/domain/ai/ai_client.dart';
 import 'package:flashcards2/domain/ai/ai_settings_service.dart';
 import 'package:flashcards2/domain/ai/isolate_runner.dart';
+import 'package:flashcards2/domain/entities/card.dart' as domain;
 import 'package:flashcards2/domain/enums.dart';
+import 'package:flashcards2/domain/repositories/card_repository.dart';
+import 'package:flashcards2/presentation/import/image_import_controller.dart';
 import 'package:flashcards2/presentation/providers.dart';
 import 'package:flashcards2/presentation/screens/image_import_screen.dart';
 import 'package:flutter/material.dart';
@@ -21,9 +25,10 @@ Future<T> _runInline<T>(FutureOr<T> Function() computation) =>
     Future<T>.sync(computation);
 
 class _FakeImagePicker extends ImagePicker {
-  new([this.imageCount = 1]);
+  new([this.imageCount = 1, this.error]);
 
   final int imageCount;
+  final Object? error;
 
   @override
   Future<List<XFile>> pickMultiImage({
@@ -33,6 +38,8 @@ class _FakeImagePicker extends ImagePicker {
     int? limit,
     bool requestFullMetadata = true,
   }) async {
+    final error = this.error;
+    if (error != null) await Future<void>.error(error);
     return <XFile>[
       for (var id = 1; id <= imageCount; id++)
         XFile.fromData(
@@ -114,6 +121,22 @@ class _FakeAiSettingsService extends AiSettingsService {
   Future<AiClient> client() => Future<AiClient>.value(_client);
 }
 
+class _DelayedSaveRepository extends DriftCardRepository {
+  new(super.db);
+
+  final gate = Completer<void>();
+  Object? failure;
+  bool wait = false;
+
+  @override
+  Future<domain.Card> createCard(domain.Card card) async {
+    if (wait) await gate.future;
+    final failure = this.failure;
+    if (failure != null) await Future<void>.error(failure);
+    return await super.createCard(card);
+  }
+}
+
 class _ImportHost extends StatelessWidget {
   const new({required this.picker, required this.isolateRunner});
 
@@ -182,21 +205,25 @@ void main() {
     AiSettingsService? settings,
     int imageCount = 1,
     bool hosted = false,
+    Object? pickerError,
+    CardRepository? cardRepository,
   }) {
     return ProviderScope(
       overrides: [
         databaseProvider.overrideWithValue(db),
+        if (cardRepository != null)
+          cardRepositoryProvider.overrideWithValue(cardRepository),
         if (settings != null)
           aiSettingsServiceProvider.overrideWithValue(settings),
       ],
       child: MaterialApp(
         home: hosted
             ? _ImportHost(
-                picker: _FakeImagePicker(imageCount),
+                picker: _FakeImagePicker(imageCount, pickerError),
                 isolateRunner: isolateRunner ?? _runInline,
               )
             : ImageImportScreen(
-                picker: _FakeImagePicker(imageCount),
+                picker: _FakeImagePicker(imageCount, pickerError),
                 isolateRunner: isolateRunner ?? _runInline,
               ),
       ),
@@ -337,7 +364,10 @@ void main() {
 
       await tester.tap(find.text('Review').first);
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).first, 'Edited by learner');
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Front'),
+        'Edited by learner',
+      );
       await tester.tap(find.text('Save 1'));
       await tester.pumpAndSettle();
       await waitFor(() => find.text('1 card saved').evaluate().isNotEmpty);
@@ -360,6 +390,123 @@ void main() {
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     expect(find.text('2 cards added to "Cells".'), findsOneWidget);
+  });
+
+  testWidgets('picker failures restore the error and enable Add images', (
+    tester,
+  ) async {
+    final settings = await configuredService(
+      const _FakeAiClient('{"cards":[{"front":"Q","back":"A"}]}'),
+    );
+    await tester.pumpWidget(
+      app(settings: settings, pickerError: Exception('picker failed')),
+    );
+
+    await chooseTheme(tester);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Could not select images. Try again.'), findsOneWidget);
+    final button = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Add images'),
+    );
+    expect(button.onPressed, isNotNull);
+  });
+
+  testWidgets('selection stops before reading too many pending images', (
+    tester,
+  ) async {
+    final settings = await configuredService(
+      const _FakeAiClient('{"cards":[{"front":"Q","back":"A"}]}'),
+    );
+    await tester.pumpWidget(
+      app(
+        settings: settings,
+        imageCount: ImageImportController.maxPendingImages + 1,
+      ),
+    );
+
+    await chooseTheme(tester);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'You can add up to ${ImageImportController.maxPendingImages} more '
+        'images at a time.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('image1.png'), findsNothing);
+    final button = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Add images'),
+    );
+    expect(button.onPressed, isNotNull);
+  });
+
+  testWidgets('Back waits for an active save before returning a result', (
+    tester,
+  ) async {
+    final settings = await configuredService(
+      const _FakeAiClient('{"cards":[{"front":"Q","back":"A"}]}'),
+    );
+    final repository = _DelayedSaveRepository(db)..wait = true;
+    await tester.pumpWidget(
+      app(settings: settings, hosted: true, cardRepository: repository),
+    );
+
+    await tester.tap(find.text('Open import'));
+    await chooseTheme(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Review'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save 1'));
+    await tester.pump();
+    expect(find.text('Saving...'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 400));
+    final backButton = find.byKey(const ValueKey('image-import-back'));
+
+    await tester.tap(backButton);
+    await tester.pump();
+    expect(find.text('Wait for the current saves to finish.'), findsWidgets);
+    expect(find.text('Import from image'), findsOneWidget);
+    tester
+        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+        .clearSnackBars();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    repository.gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('1 card saved'), findsOneWidget);
+    await tester.tap(backButton);
+    await tester.pumpAndSettle();
+    expect(find.text('Open import'), findsOneWidget);
+    expect(find.text('1 cards added to "Cells".'), findsOneWidget);
+  });
+
+  testWidgets('a failed save does not trap closing', (tester) async {
+    final settings = await configuredService(
+      const _FakeAiClient('{"cards":[{"front":"Q","back":"A"}]}'),
+    );
+    final repository = _DelayedSaveRepository(db)
+      ..failure = StateError('database unavailable');
+    await tester.pumpWidget(
+      app(settings: settings, hosted: true, cardRepository: repository),
+    );
+
+    await tester.tap(find.text('Open import'));
+    await chooseTheme(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Review'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save 1'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Could not save these cards. Try saving again.'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Open import'), findsOneWidget);
   });
 
   testWidgets('pending image encoding cannot update a disposed screen', (

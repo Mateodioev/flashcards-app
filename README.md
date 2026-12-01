@@ -38,6 +38,14 @@ flutter test
 dart run build_runner build -d
 ```
 
+## Image imports
+
+1. Configure an OpenAI-compatible vision model in Settings.
+2. Open image import, choose one course and theme, then tap **Add images**.
+3. Review and edit each completed image's proposed cards, then save them. Other images continue processing independently.
+
+At most two images process concurrently, with up to ten unprocessed images held in the queue. Processing and save failures can be retried per image; saving again does not repeat the AI request. The queue runs only while the import screen is open—closing the screen or app cancels unfinished work, and nothing is persisted before card approval.
+
 ## How studying works
 
 Each card carries a two-dimensional memory state — **stability** (days for recall to fall to 90%) and **difficulty** (1–10). Every rating updates that state through the FSRS-5 equations, and the card is rescheduled into one of four states:
