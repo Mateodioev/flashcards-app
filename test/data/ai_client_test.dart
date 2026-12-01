@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flashcards2/data/ai/openai_compatible_client.dart';
@@ -5,6 +6,9 @@ import 'package:flashcards2/domain/ai/ai_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+
+Future<T> _failRequestEncoding<T>(FutureOr<T> Function() computation) =>
+    Future<T>.error(Exception('request encoding failed'));
 
 /// Builds a client whose HTTP layer is a stub.
 OpenAiCompatibleClient client(
@@ -270,6 +274,51 @@ void main() {
       );
       expect(content, contains('"front":"Q"'));
     });
+
+    test(
+      'reports isolate encoding failure without sending the image',
+      () async {
+        var requests = 0;
+        final c = OpenAiCompatibleClient(
+          baseUrl: 'https://example.test/v1',
+          apiKey: 'super-secret',
+          httpClient: MockClient((request) async {
+            requests++;
+            return http.Response('{}', 200);
+          }),
+          isolateRunner: _failRequestEncoding,
+        );
+
+        await expectLater(
+          c.generateCardsFromImage(
+            modelId: 'm',
+            imageBase64: 'private-image-payload',
+            mimeType: 'image/png',
+            systemPrompt: 's',
+            instruction: 'i',
+          ),
+          throwsA(
+            isA<AiException>()
+                .having(
+                  (e) => e.message,
+                  'message',
+                  contains('request encoding'),
+                )
+                .having(
+                  (e) => e.message,
+                  'key',
+                  isNot(contains('super-secret')),
+                )
+                .having(
+                  (e) => e.message,
+                  'image',
+                  isNot(contains('private-image-payload')),
+                ),
+          ),
+        );
+        expect(requests, 0);
+      },
+    );
 
     test('reports a 401 without leaking the key', () async {
       final c = client(

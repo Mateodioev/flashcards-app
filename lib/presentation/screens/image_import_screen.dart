@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flashcards2/domain/ai/ai_client.dart';
 import 'package:flashcards2/domain/ai/flashcard_prompt.dart';
+import 'package:flashcards2/domain/ai/isolate_runner.dart';
 import 'package:flashcards2/domain/entities/card.dart' as domain;
 import 'package:flashcards2/domain/entities/course.dart';
 import 'package:flashcards2/domain/entities/theme.dart' as domain;
@@ -11,6 +12,12 @@ import 'package:flashcards2/presentation/widgets/card_content.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+
+Future<String> _encodeImage(IsolateRunner runner, List<int> bytes) =>
+    runner(() => base64Encode(bytes));
+
+Future<DraftParseResult> _parseResponse(IsolateRunner runner, String body) =>
+    runner(() => FlashcardPrompt.parse(body));
 
 /// Imports cards from a photo of study material.
 ///
@@ -22,7 +29,13 @@ import 'package:image_picker/image_picker.dart';
 /// spaced-repetition schedule unread: a wrong card gets memorised as if
 /// correct, and the schedule then works against the learner.
 class ImageImportScreen extends ConsumerStatefulWidget {
-  const new({super.key});
+  const new({super.key, this.isolateRunner = runInIsolate, this.picker});
+
+  /// Isolate execution seam for deterministic failure and lifecycle tests.
+  final IsolateRunner isolateRunner;
+
+  /// Injectable picker used by widget tests; production uses [ImagePicker].
+  final ImagePicker? picker;
 
   @override
   ConsumerState<ImageImportScreen> createState() => _ImageImportScreenState();
@@ -31,7 +44,7 @@ class ImageImportScreen extends ConsumerStatefulWidget {
 enum _Stage { chooseCourse, pickImage, generating, review }
 
 class _ImageImportScreenState extends ConsumerState<ImageImportScreen> {
-  final _picker = ImagePicker();
+  late final ImagePicker _picker = widget.picker ?? ImagePicker();
 
   _Stage _stage = _Stage.chooseCourse;
   late Course _course;
@@ -68,8 +81,7 @@ class _ImageImportScreenState extends ConsumerState<ImageImportScreen> {
 
     return courses.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (error, _) =>
-          const Center(child: Text('Could not load courses.')),
+      error: (error, _) => const Center(child: Text('Could not load courses.')),
       data: (list) {
         if (list.isEmpty) {
           return const Padding(
@@ -113,8 +125,7 @@ class _ImageImportScreenState extends ConsumerState<ImageImportScreen> {
 
     return themes.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (error, _) =>
-          const Center(child: Text('Could not load themes.')),
+      error: (error, _) => const Center(child: Text('Could not load themes.')),
       data: (list) {
         if (list.isEmpty) {
           return const Padding(
@@ -166,13 +177,26 @@ class _ImageImportScreenState extends ConsumerState<ImageImportScreen> {
     if (picked == null) return;
 
     final bytes = await picked.readAsBytes();
+    if (!mounted) return;
     setState(() {
-      _imageBase64 = base64Encode(bytes);
       _mimeType = picked.mimeType ?? 'image/jpeg';
       _stage = _Stage.generating;
       _error = null;
     });
 
+    // Base64 grows the image by roughly a third; keep that CPU work off the UI.
+    // Only the bytes cross the isolate, never this State or its BuildContext.
+    try {
+      _imageBase64 = await _encodeImage(widget.isolateRunner, bytes);
+    } on Exception {
+      if (!mounted) return;
+      setState(() {
+        _stage = _Stage.pickImage;
+        _error = 'Could not read the selected image. Try another image.';
+      });
+      return;
+    }
+    if (!mounted) return;
     await _generate(theme);
   }
 
@@ -198,7 +222,18 @@ class _ImageImportScreenState extends ConsumerState<ImageImportScreen> {
         instruction: FlashcardPrompt.imageInstruction,
       );
 
-      final parsed = FlashcardPrompt.parse(body);
+      // Parsing and repairing model JSON can be expensive for a large batch.
+      late final DraftParseResult parsed;
+      try {
+        parsed = await _parseResponse(widget.isolateRunner, body);
+      } on Exception {
+        if (!mounted) return;
+        setState(() {
+          _stage = _Stage.pickImage;
+          _error = 'Could not process the generated cards. Try again.';
+        });
+        return;
+      }
       if (!mounted) return;
 
       if (!parsed.hasDrafts) {
@@ -264,9 +299,8 @@ class _ImageImportScreenState extends ConsumerState<ImageImportScreen> {
     if (!mounted) return;
     ref.invalidate(cardsProvider(_pendingTheme.id));
     // The caller announces the save, so it needs the count and the theme.
-    Navigator.of(context).pop(
-      (count: approved.length, theme: _pendingTheme.name),
-    );
+    Navigator.of(context)
+        .pop((count: approved.length, theme: _pendingTheme.name));
   }
 }
 

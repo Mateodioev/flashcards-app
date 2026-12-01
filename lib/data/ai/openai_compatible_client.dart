@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flashcards2/domain/ai/ai_client.dart';
+import 'package:flashcards2/domain/ai/isolate_runner.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
@@ -56,6 +57,7 @@ class OpenAiCompatibleClient implements AiClient {
     required this.apiKey,
     http.Client? httpClient,
     this.timeout = const Duration(seconds: 60),
+    this.isolateRunner = runInIsolate,
   }) : _http = httpClient;
 
   /// Base URL including any version segment, e.g.
@@ -65,6 +67,9 @@ class OpenAiCompatibleClient implements AiClient {
   final String apiKey;
   final Duration timeout;
   final http.Client? _http;
+
+  /// Isolate execution seam for deterministic request-encoding tests.
+  final IsolateRunner isolateRunner;
 
   http.Client get _client => _http ?? http.Client();
 
@@ -155,26 +160,29 @@ class OpenAiCompatibleClient implements AiClient {
           .post(
             _uri('chat/completions'),
             headers: _headers,
-            body: jsonEncode(<String, Object?>{
-              'model': modelId,
-              'messages': <Object?>[
-                <String, Object?>{'role': 'system', 'content': systemPrompt},
-                <String, Object?>{
-                  'role': 'user',
-                  'content': <Object?>[
-                    <String, Object?>{'type': 'text', 'text': instruction},
-                    <String, Object?>{
-                      'type': 'image_url',
-                      'image_url': <String, Object?>{
-                        // The data-URL prefix is required by the OpenAI shape;
-                        // the caller passes raw base64.
-                        'url': 'data:$mimeType;base64,$imageBase64',
+            // Image payloads are large enough for JSON encoding to jank the UI.
+            body: await isolateRunner(
+              () => jsonEncode(<String, Object?>{
+                'model': modelId,
+                'messages': <Object?>[
+                  <String, Object?>{'role': 'system', 'content': systemPrompt},
+                  <String, Object?>{
+                    'role': 'user',
+                    'content': <Object?>[
+                      <String, Object?>{'type': 'text', 'text': instruction},
+                      <String, Object?>{
+                        'type': 'image_url',
+                        'image_url': <String, Object?>{
+                          // OpenAI requires the data-URL prefix.
+                          // The caller supplies raw base64.
+                          'url': 'data:$mimeType;base64,$imageBase64',
+                        },
                       },
-                    },
-                  ],
-                },
-              ],
-            }),
+                    ],
+                  },
+                ],
+              }),
+            ),
           )
           .timeout(timeout);
 
