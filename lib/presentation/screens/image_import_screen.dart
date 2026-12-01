@@ -1,23 +1,17 @@
-import 'dart:convert';
+import 'dart:async';
 
-import 'package:flashcards2/domain/ai/ai_client.dart';
 import 'package:flashcards2/domain/ai/flashcard_prompt.dart';
 import 'package:flashcards2/domain/ai/isolate_runner.dart';
-import 'package:flashcards2/domain/entities/card.dart' as domain;
 import 'package:flashcards2/domain/entities/course.dart';
 import 'package:flashcards2/domain/entities/theme.dart' as domain;
-import 'package:flashcards2/domain/enums.dart';
+import 'package:flashcards2/presentation/import/image_import_controller.dart';
+import 'package:flashcards2/presentation/import/image_import_job.dart';
+import 'package:flashcards2/presentation/import/image_import_runner.dart';
 import 'package:flashcards2/presentation/providers.dart';
 import 'package:flashcards2/presentation/widgets/card_content.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
-
-Future<String> _encodeImage(IsolateRunner runner, List<int> bytes) =>
-    runner(() => base64Encode(bytes));
-
-Future<DraftParseResult> _parseResponse(IsolateRunner runner, String body) =>
-    runner(() => FlashcardPrompt.parse(body));
 
 /// Imports cards from a photo of study material.
 ///
@@ -41,38 +35,57 @@ class ImageImportScreen extends ConsumerStatefulWidget {
   ConsumerState<ImageImportScreen> createState() => _ImageImportScreenState();
 }
 
-enum _Stage { chooseCourse, pickImage, generating, review }
+enum _Stage { chooseCourse, pickImage }
 
 class _ImageImportScreenState extends ConsumerState<ImageImportScreen> {
   late final ImagePicker _picker = widget.picker ?? ImagePicker();
 
   _Stage _stage = _Stage.chooseCourse;
   late Course _course;
-  late String _imageBase64;
-  late String _mimeType;
+  domain.Theme? _selectedTheme;
   String? _error;
-  List<CardDraft> _drafts = const <CardDraft>[];
+  var _picking = false;
+  var _closing = false;
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Import from image')),
-      body: switch (_stage) {
-        _Stage.chooseCourse => _buildCourseChoice(context),
-        _Stage.pickImage => _buildPickImage(context),
-        _Stage.generating => const Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              CircularProgressIndicator(),
-              SizedBox(height: 16),
-              Text('Reading the material...'),
-            ],
-          ),
-        ),
-        _Stage.review => _buildReview(context),
+    final queue = ref.watch(imageImportControllerProvider);
+    return PopScope<Object?>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _close(queue);
       },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: BackButton(onPressed: () => _close(queue)),
+          title: const Text('Import from image'),
+        ),
+        body: switch (_stage) {
+          _Stage.chooseCourse => _buildCourseChoice(context),
+          _Stage.pickImage => _buildPickImage(context),
+        },
+      ),
     );
+  }
+
+  void _close(ImageImportQueueState queue) {
+    if (_closing) return;
+    final saving = queue.jobs.any(
+      (job) => job.status == ImageImportJobStatus.saving,
+    );
+    if (saving) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Wait for the current saves to finish.')),
+      );
+      return;
+    }
+    _closing = true;
+    final theme = queue.theme;
+    if (theme == null || queue.savedCount == 0) {
+      Navigator.of(context).pop();
+    } else {
+      Navigator.of(context).pop((count: queue.savedCount, theme: theme.name));
+    }
   }
 
   /// Step 1: the course gate. Nothing leaves the device before this.
@@ -119,8 +132,10 @@ class _ImageImportScreenState extends ConsumerState<ImageImportScreen> {
     );
   }
 
-  /// Step 2: theme selection and image capture.
+  /// Step 2: one shared theme, then any number of independent image jobs.
   Widget _buildPickImage(BuildContext context) {
+    final selected = _selectedTheme;
+    if (selected != null) return _buildQueue(selected);
     final themes = ref.watch(themesProvider(_course.id));
 
     return themes.when(
@@ -155,9 +170,11 @@ class _ImageImportScreenState extends ConsumerState<ImageImportScreen> {
             for (final theme in list)
               ListTile(
                 title: Text(theme.name),
-                subtitle: const Text('Choose a theme, then pick an image'),
+                subtitle: const Text(
+                  'Choose a theme, then pick one or more images',
+                ),
                 trailing: const Icon(Icons.add_a_photo_outlined),
-                onTap: () => _pickAndGenerate(theme),
+                onTap: _picking ? null : () => _pickImages(theme),
               ),
           ],
         );
@@ -165,142 +182,210 @@ class _ImageImportScreenState extends ConsumerState<ImageImportScreen> {
     );
   }
 
-  Future<void> _pickAndGenerate(domain.Theme theme) async {
-    final picked = await _picker.pickImage(
-      source: ImageSource.gallery,
-      // Downscaled before encoding: a full-resolution phone photo is megabytes
-      // of base64 for material that is usually text on paper.
-      maxWidth: 1600,
-      maxHeight: 1600,
-      imageQuality: 85,
+  Widget _buildQueue(domain.Theme theme) {
+    final queue = ref.watch(imageImportControllerProvider);
+    return Column(
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              '${_course.name} / ${theme.name}',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+        ),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _ErrorBanner(message: _error!),
+          ),
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: SizedBox(
+            width: double.infinity,
+            child: FilledButton.tonalIcon(
+              onPressed: _picking ? null : () => _pickImages(theme),
+              icon: _picking
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.add_photo_alternate_outlined),
+              label: Text(_picking ? 'Selecting images...' : 'Add images'),
+            ),
+          ),
+        ),
+        Expanded(
+          child: queue.jobs.isEmpty
+              ? const Center(child: Text('Select one or more images to begin.'))
+              : ListView.builder(
+                  itemCount: queue.jobs.length,
+                  itemBuilder: (context, index) =>
+                      _buildJobTile(queue.jobs[index]),
+                ),
+        ),
+      ],
     );
-    if (picked == null) return;
+  }
 
-    final bytes = await picked.readAsBytes();
-    if (!mounted) return;
+  Widget _buildJobTile(ImageImportJob job) {
+    final busy = switch (job.status) {
+      ImageImportJobStatus.queued ||
+      ImageImportJobStatus.processing ||
+      ImageImportJobStatus.saving => true,
+      _ => false,
+    };
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                const Icon(Icons.image_outlined),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(job.fileName),
+                      const SizedBox(height: 4),
+                      Text(_statusText(job)),
+                    ],
+                  ),
+                ),
+                if (busy)
+                  const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                if (job.status == ImageImportJobStatus.saved)
+                  const Icon(Icons.check_circle_outline),
+              ],
+            ),
+            if (job.notice != null) ...<Widget>[
+              const SizedBox(height: 12),
+              _ErrorBanner(message: job.notice!),
+            ],
+            if (job.error != null) ...<Widget>[
+              const SizedBox(height: 12),
+              _ErrorBanner(message: job.error!),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: () => job.canRetrySave
+                    ? ref
+                          .read(imageImportControllerProvider.notifier)
+                          .retrySave(job.id)
+                    : ref
+                          .read(imageImportControllerProvider.notifier)
+                          .retryProcessing(job.id),
+                child: Text(job.canRetrySave ? 'Retry save' : 'Retry'),
+              ),
+            ],
+            if (job.status == ImageImportJobStatus.review) ...<Widget>[
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: () => _review(job),
+                icon: const Icon(Icons.rate_review_outlined),
+                label: const Text('Review'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _statusText(ImageImportJob job) => switch (job.status) {
+    ImageImportJobStatus.queued => 'Queued',
+    ImageImportJobStatus.processing => 'Processing...',
+    ImageImportJobStatus.review =>
+      '${job.drafts.length} ${job.drafts.length == 1 ? 'card' : 'cards'} ready '
+          'for review',
+    ImageImportJobStatus.saving => 'Saving...',
+    ImageImportJobStatus.saved =>
+      '${job.savedCount} ${job.savedCount == 1 ? 'card' : 'cards'} saved',
+    ImageImportJobStatus.failed => 'Needs attention',
+  };
+
+  Future<void> _review(ImageImportJob job) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (reviewContext) => Scaffold(
+          appBar: AppBar(title: Text('Review ${job.fileName}')),
+          body: _ReviewDrafts(
+            drafts: job.drafts,
+            notice: job.notice,
+            onCancel: () => Navigator.of(reviewContext).pop(),
+            onSave: (approved) {
+              Navigator.of(reviewContext).pop();
+              unawaited(
+                ref
+                    .read(imageImportControllerProvider.notifier)
+                    .saveApproved(job.id, approved),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickImages(domain.Theme theme) async {
+    if (_picking) return;
     setState(() {
-      _mimeType = picked.mimeType ?? 'image/jpeg';
-      _stage = _Stage.generating;
+      _picking = true;
       _error = null;
     });
-
-    // Base64 grows the image by roughly a third; keep that CPU work off the UI.
-    // Only the bytes cross the isolate, never this State or its BuildContext.
+    _selectedTheme = theme;
     try {
-      _imageBase64 = await _encodeImage(widget.isolateRunner, bytes);
+      final config = await ref.read(aiSettingsServiceProvider).read();
+      if (!mounted) return;
+      if (config == null || !config.hasModel) {
+        setState(() {
+          _error = 'Configure an API and choose a model in Settings first.';
+        });
+        return;
+      }
+
+      final files = await _picker.pickMultiImage(
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 85,
+      );
+      if (files.isEmpty || !mounted) return;
+      final sources = <ImageImportSource>[];
+      for (final file in files) {
+        sources.add(
+          ImageImportSource(
+            bytes: await file.readAsBytes(),
+            mimeType: file.mimeType ?? 'image/jpeg',
+            fileName: file.name,
+          ),
+        );
+      }
+      if (!mounted) return;
+      ref
+          .read(imageImportControllerProvider.notifier)
+          .enqueue(
+            theme: theme,
+            sources: sources,
+            isolateRunner: widget.isolateRunner,
+          );
     } on Exception {
       if (!mounted) return;
       setState(() {
-        _stage = _Stage.pickImage;
-        _error = 'Could not read the selected image. Try another image.';
+        _error = 'Could not select images. Try again.';
       });
-      return;
+    } finally {
+      if (mounted) setState(() => _picking = false);
     }
-    if (!mounted) return;
-    await _generate(theme);
-  }
-
-  Future<void> _generate(domain.Theme theme) async {
-    final settings = ref.read(aiSettingsServiceProvider);
-    final config = await settings.read();
-
-    if (config == null || !config.hasModel) {
-      setState(() {
-        _stage = _Stage.pickImage;
-        _error = 'Configure an API and choose a model in Settings first.';
-      });
-      return;
-    }
-
-    try {
-      final client = await settings.client();
-      final body = await client!.generateCardsFromImage(
-        modelId: config.modelId!,
-        imageBase64: _imageBase64,
-        mimeType: _mimeType,
-        systemPrompt: FlashcardPrompt.system,
-        instruction: FlashcardPrompt.imageInstruction,
-      );
-
-      // Parsing and repairing model JSON can be expensive for a large batch.
-      late final DraftParseResult parsed;
-      try {
-        parsed = await _parseResponse(widget.isolateRunner, body);
-      } on Exception {
-        if (!mounted) return;
-        setState(() {
-          _stage = _Stage.pickImage;
-          _error = 'Could not process the generated cards. Try again.';
-        });
-        return;
-      }
-      if (!mounted) return;
-
-      if (!parsed.hasDrafts) {
-        setState(() {
-          _stage = _Stage.pickImage;
-          _error = parsed.error ?? 'No cards were produced.';
-        });
-        return;
-      }
-
-      setState(() {
-        _drafts = parsed.drafts;
-        _stage = _Stage.review;
-        _error = parsed.dropped > 0
-            ? '${parsed.dropped} malformed '
-                  '${parsed.dropped == 1 ? 'entry was' : 'entries were'} '
-                  'skipped.'
-            : null;
-        _pendingTheme = theme;
-      });
-    } on AiException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _stage = _Stage.pickImage;
-        _error = e.message;
-      });
-    }
-  }
-
-  late domain.Theme _pendingTheme;
-
-  /// Step 3: the mandatory review gate. Nothing is saved without approval.
-  Widget _buildReview(BuildContext context) {
-    return _ReviewDrafts(
-      drafts: _drafts,
-      notice: _error,
-      onCancel: () => setState(() {
-        _stage = _Stage.pickImage;
-        _drafts = const <CardDraft>[];
-      }),
-      onSave: _saveApproved,
-    );
-  }
-
-  Future<void> _saveApproved(List<CardDraft> approved) async {
-    final repository = ref.read(cardRepositoryProvider);
-    final now = DateTime.now();
-
-    for (final draft in approved) {
-      await repository.createCard(
-        domain.Card(
-          id: 0,
-          themeId: _pendingTheme.id,
-          front: draft.front,
-          back: draft.back,
-          source: CardSource.aiGenerated,
-          createdAt: now,
-          updatedAt: now,
-        ),
-      );
-    }
-
-    if (!mounted) return;
-    ref.invalidate(cardsProvider(_pendingTheme.id));
-    // The caller announces the save, so it needs the count and the theme.
-    Navigator.of(context)
-        .pop((count: approved.length, theme: _pendingTheme.name));
   }
 }
 

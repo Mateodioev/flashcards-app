@@ -21,6 +21,28 @@ Future<T> _runInline<T>(FutureOr<T> Function() computation) =>
     Future<T>.sync(computation);
 
 class _FakeImagePicker extends ImagePicker {
+  new([this.imageCount = 1]);
+
+  final int imageCount;
+
+  @override
+  Future<List<XFile>> pickMultiImage({
+    double? maxWidth,
+    double? maxHeight,
+    int? imageQuality,
+    int? limit,
+    bool requestFullMetadata = true,
+  }) async {
+    return <XFile>[
+      for (var id = 1; id <= imageCount; id++)
+        XFile.fromData(
+          Uint8List.fromList(<int>[id]),
+          mimeType: 'image/png',
+          path: '/synthetic/image$id.png',
+        ),
+    ];
+  }
+
   @override
   Future<XFile?> pickImage({
     required ImageSource source,
@@ -92,6 +114,46 @@ class _FakeAiSettingsService extends AiSettingsService {
   Future<AiClient> client() => Future<AiClient>.value(_client);
 }
 
+class _ImportHost extends StatelessWidget {
+  const new({required this.picker, required this.isolateRunner});
+
+  final ImagePicker picker;
+  final IsolateRunner isolateRunner;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Builder(
+        builder: (context) => Center(
+          child: FilledButton(
+            onPressed: () async {
+              final result = await Navigator.of(context).push<Object?>(
+                MaterialPageRoute<Object?>(
+                  builder: (_) => ImageImportScreen(
+                    picker: picker,
+                    isolateRunner: isolateRunner,
+                  ),
+                ),
+              );
+              if (!context.mounted) return;
+              if (result is ({int count, String theme})) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      '${result.count} cards added to "${result.theme}".',
+                    ),
+                  ),
+                );
+              }
+            },
+            child: const Text('Open import'),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 void main() {
   late AppDatabase db;
   late InMemoryApiKeyStore keys;
@@ -115,7 +177,12 @@ void main() {
 
   tearDown(() => db.close());
 
-  Widget app({IsolateRunner? isolateRunner, AiSettingsService? settings}) {
+  Widget app({
+    IsolateRunner? isolateRunner,
+    AiSettingsService? settings,
+    int imageCount = 1,
+    bool hosted = false,
+  }) {
     return ProviderScope(
       overrides: [
         databaseProvider.overrideWithValue(db),
@@ -123,10 +190,15 @@ void main() {
           aiSettingsServiceProvider.overrideWithValue(settings),
       ],
       child: MaterialApp(
-        home: ImageImportScreen(
-          picker: _FakeImagePicker(),
-          isolateRunner: isolateRunner ?? _runInline,
-        ),
+        home: hosted
+            ? _ImportHost(
+                picker: _FakeImagePicker(imageCount),
+                isolateRunner: isolateRunner ?? _runInline,
+              )
+            : ImageImportScreen(
+                picker: _FakeImagePicker(imageCount),
+                isolateRunner: isolateRunner ?? _runInline,
+              ),
       ),
     );
   }
@@ -158,7 +230,12 @@ void main() {
     tester,
   ) async {
     final runner = _FailOnCallIsolateRunner(1);
-    await tester.pumpWidget(app(isolateRunner: runner.call));
+    final settings = await configuredService(
+      const _FakeAiClient('{"cards":[{"front":"Q","back":"A"}]}'),
+    );
+    await tester.pumpWidget(
+      app(isolateRunner: runner.call, settings: settings),
+    );
 
     await chooseTheme(tester);
     await tester.pumpAndSettle();
@@ -168,7 +245,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(find.text('Cells'), findsOneWidget);
+    expect(find.textContaining('Cells'), findsOneWidget);
   });
 
   testWidgets('parser isolate failure restores image selection', (
@@ -190,7 +267,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(find.text('Cells'), findsOneWidget);
+    expect(find.textContaining('Cells'), findsOneWidget);
   });
 
   testWidgets('real isolates complete image encoding and response parsing', (
@@ -206,7 +283,7 @@ void main() {
     await tester.runAsync(() async {
       await chooseTheme(tester);
       final deadline = DateTime.now().add(const Duration(seconds: 5));
-      while (find.text('Save 1').evaluate().isEmpty) {
+      while (find.text('Review').evaluate().isEmpty) {
         if (DateTime.now().isAfter(deadline)) {
           throw TimeoutException('Real isolates did not finish');
         }
@@ -215,6 +292,8 @@ void main() {
       }
     });
     await tester.pump();
+    await tester.tap(find.text('Review'));
+    await tester.pumpAndSettle();
 
     expect(
       find.text('1 cards proposed. Review and edit before saving.'),
@@ -223,11 +302,76 @@ void main() {
     expect(find.text('Save 1'), findsOneWidget);
   });
 
+  testWidgets('multiple real-isolate jobs review and save independently', (
+    tester,
+  ) async {
+    final settings = await configuredService(
+      const _FakeAiClient('{"cards":[{"front":"Q","back":"A"}]}'),
+    );
+    await tester.pumpWidget(
+      app(
+        isolateRunner: runInIsolate,
+        settings: settings,
+        imageCount: 2,
+        hosted: true,
+      ),
+    );
+
+    await tester.tap(find.text('Open import'));
+    await tester.runAsync(() async {
+      Future<void> waitFor(bool Function() ready) async {
+        final deadline = DateTime.now().add(const Duration(seconds: 5));
+        while (!ready()) {
+          if (DateTime.now().isAfter(deadline)) {
+            throw TimeoutException('Concurrent import timed out');
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump();
+        }
+      }
+
+      await chooseTheme(tester);
+      await waitFor(() => find.text('Review').evaluate().length == 2);
+      expect(find.text('image1.png'), findsOneWidget);
+      expect(find.text('image2.png'), findsOneWidget);
+
+      await tester.tap(find.text('Review').first);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'Edited by learner');
+      await tester.tap(find.text('Save 1'));
+      await tester.pumpAndSettle();
+      await waitFor(() => find.text('1 card saved').evaluate().isNotEmpty);
+
+      await tester.tap(find.text('Review'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save 1'));
+      await tester.pumpAndSettle();
+      await waitFor(() => find.text('1 card saved').evaluate().length == 2);
+    });
+    await tester.pumpAndSettle();
+
+    final cards = await db.select(db.cards).get();
+    expect(cards, hasLength(2));
+    expect(
+      cards.map((card) => card.front),
+      containsAll(<String>['Edited by learner', 'Q']),
+    );
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('2 cards added to "Cells".'), findsOneWidget);
+  });
+
   testWidgets('pending image encoding cannot update a disposed screen', (
     tester,
   ) async {
     final runner = _PendingIsolateRunner();
-    await tester.pumpWidget(app(isolateRunner: runner.call));
+    final settings = await configuredService(
+      const _FakeAiClient('{"cards":[{"front":"Q","back":"A"}]}'),
+    );
+    await tester.pumpWidget(
+      app(isolateRunner: runner.call, settings: settings),
+    );
 
     await chooseTheme(tester);
     await tester.pump();

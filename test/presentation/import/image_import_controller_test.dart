@@ -1,12 +1,17 @@
 import 'dart:async';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flashcards2/data/ai/openai_compatible_client.dart';
 import 'package:flashcards2/data/database.dart';
+import 'package:flashcards2/data/repositories/drift_card_repository.dart';
 import 'package:flashcards2/data/repositories/drift_settings_repository.dart';
 import 'package:flashcards2/domain/ai/ai_client.dart';
 import 'package:flashcards2/domain/ai/ai_settings_service.dart';
+import 'package:flashcards2/domain/ai/flashcard_prompt.dart';
+import 'package:flashcards2/domain/entities/card.dart' as domain;
 import 'package:flashcards2/domain/entities/theme.dart';
+import 'package:flashcards2/domain/enums.dart';
 import 'package:flashcards2/presentation/import/image_import_controller.dart';
 import 'package:flashcards2/presentation/import/image_import_job.dart';
 import 'package:flashcards2/presentation/import/image_import_runner.dart';
@@ -33,6 +38,7 @@ class _PendingRequest {
 
 class _ControlledClient implements AiClient {
   final requests = <_PendingRequest>[];
+  Object? error;
 
   @override
   Future<String> generateCardsFromImage({
@@ -42,6 +48,8 @@ class _ControlledClient implements AiClient {
     required String systemPrompt,
     required String instruction,
   }) {
+    final error = this.error;
+    if (error != null) return Future<String>.error(error);
     final request = _PendingRequest();
     requests.add(request);
     return request.response.future;
@@ -54,11 +62,43 @@ class _ControlledClient implements AiClient {
   Future<CredentialCheck> verify() => throw UnimplementedError();
 }
 
+class _FailOnceCardRepository extends DriftCardRepository {
+  new(super.db);
+
+  Object? failure;
+  int failOnCall = 1;
+  int calls = 0;
+
+  @override
+  Future<domain.Card> createCard(domain.Card card) {
+    calls++;
+    final failure = this.failure;
+    if (failure != null && calls == failOnCall) {
+      this.failure = null;
+      return Future<domain.Card>.error(failure);
+    }
+    return super.createCard(card);
+  }
+}
+
 class _FakeSettingsService extends AiSettingsService {
   new(super._settings, super._keys, this.clientImpl);
 
   final AiClient clientImpl;
   bool returnNullClient = false;
+  bool configured = true;
+
+  @override
+  Future<AiConfiguration?> read() {
+    if (!configured) return Future<AiConfiguration?>.value();
+    return Future<AiConfiguration?>.value(
+      const AiConfiguration(
+        baseUrl: 'https://example.test/v1',
+        apiKey: 'test-key',
+        modelId: 'vision-model',
+      ),
+    );
+  }
 
   @override
   Future<AiClient?> client() async => returnNullClient ? null : clientImpl;
@@ -69,6 +109,7 @@ void main() {
   late InMemoryApiKeyStore keys;
   late _ControlledClient client;
   late _FakeSettingsService settings;
+  late _FailOnceCardRepository repository;
   late ProviderContainer container;
   late ProviderSubscription<ImageImportQueueState> keepAlive;
 
@@ -101,6 +142,26 @@ void main() {
 
   setUp(() async {
     db = AppDatabase(NativeDatabase.memory());
+    repository = _FailOnceCardRepository(db);
+    await db
+        .into(db.courses)
+        .insert(
+          CoursesCompanion.insert(
+            id: const Value(7),
+            name: 'Biology',
+            newCardsPerDay: const Value(10),
+            interleaveMode: const Value(InterleaveMode.blocked),
+          ),
+        );
+    await db
+        .into(db.themes)
+        .insert(
+          ThemesCompanion.insert(
+            id: const Value(42),
+            courseId: 7,
+            name: 'Biology',
+          ),
+        );
     keys = InMemoryApiKeyStore();
     client = _ControlledClient();
     settings = _FakeSettingsService(DriftSettingsRepository(db), keys, client);
@@ -114,6 +175,7 @@ void main() {
       overrides: [
         databaseProvider.overrideWithValue(db),
         aiSettingsServiceProvider.overrideWithValue(settings),
+        cardRepositoryProvider.overrideWithValue(repository),
       ],
     );
     keepAlive = container.listen(
@@ -146,6 +208,7 @@ void main() {
       expect(jobs()[0].status, ImageImportJobStatus.processing);
       expect(jobs()[1].status, ImageImportJobStatus.review);
       expect(jobs()[1].drafts.single.front, 'second');
+      expect(jobs()[1].notice, isNull);
       expect(jobs()[2].status, ImageImportJobStatus.processing);
       expect(client.requests, hasLength(3));
 
@@ -191,6 +254,201 @@ void main() {
     expect(jobs()[1].drafts.single.front, 'second');
   });
 
+  test('empty enqueue and cross-theme rejection preserve the snapshot', () {
+    final initial = container.read(imageImportControllerProvider);
+    controller().enqueue(theme: _theme, sources: const <ImageImportSource>[]);
+    expect(
+      identical(container.read(imageImportControllerProvider), initial),
+      isTrue,
+    );
+
+    enqueue(1);
+    final selected = container.read(imageImportControllerProvider);
+    final otherTheme = Theme(
+      id: 99,
+      courseId: 7,
+      name: 'Other',
+      createdAt: DateTime.utc(2026),
+    );
+    expect(
+      () => controller().enqueue(
+        theme: otherTheme,
+        sources: const <ImageImportSource>[
+          ImageImportSource(bytes: <int>[1], mimeType: 'image/png'),
+        ],
+      ),
+      throwsA(
+        isA<ArgumentError>().having(
+          (error) => error.message,
+          'message',
+          'An import batch cannot change themes.',
+        ),
+      ),
+    );
+    expect(
+      identical(container.read(imageImportControllerProvider), selected),
+      isTrue,
+    );
+  });
+
+  for (final (label, error, expected) in <(String, Object, String)>[
+    (
+      'runner',
+      const ImageImportException('encoding failed'),
+      'encoding failed',
+    ),
+    (
+      'generic',
+      Exception('internal detail'),
+      'The image could not be processed. Try again.',
+    ),
+  ]) {
+    test('maps $label processing errors without leaking internals', () async {
+      client.error = error;
+      enqueue(1);
+      await flush();
+
+      expect(jobs().single.status, ImageImportJobStatus.failed);
+      expect(jobs().single.error, expected);
+      if (label == 'generic') {
+        expect(jobs().single.error, isNot(contains('internal detail')));
+      }
+    });
+  }
+
+  test('a partial success preserves dropped count and notice', () async {
+    enqueue(1);
+    await flush();
+    client.requests.single.response.complete(
+      '{"cards":[{"front":"Q","back":"A"},{"front":"bad"}]}',
+    );
+    await flush();
+
+    expect(jobs().single.status, ImageImportJobStatus.review);
+    expect(jobs().single.drafts.single.front, 'Q');
+    expect(jobs().single.dropped, 1);
+    expect(jobs().single.notice, '1 malformed entry was skipped.');
+  });
+
+  test(
+    'saving writes only approved edits once and accumulates the result',
+    () async {
+      const approved = <CardDraft>[
+        CardDraft(front: 'Edited question', back: 'Correct answer'),
+      ];
+      enqueue(1);
+      await flush();
+
+      await controller().saveApproved(1, approved);
+      expect(await repository.findCardsByTheme(42), isEmpty);
+
+      client.requests.single.response.complete(_body('original'));
+      await flush();
+      final firstSave = controller().saveApproved(1, approved);
+      final repeatedSave = controller().saveApproved(1, approved);
+      await Future.wait(<Future<void>>[firstSave, repeatedSave]);
+
+      final saved = await repository.findCardsByTheme(42);
+      expect(saved, hasLength(1));
+      expect(saved.single.front, 'Edited question');
+      expect(saved.single.back, 'Correct answer');
+      expect(jobs().single.status, ImageImportJobStatus.saved);
+      expect(jobs().single.savedCount, 1);
+      expect(container.read(imageImportControllerProvider).savedCount, 1);
+    },
+  );
+
+  test(
+    'a partial save retries only unfinished drafts and counts real writes',
+    () async {
+      enqueue(1);
+      await flush();
+      client.requests.single.response.complete(_body('original'));
+      await flush();
+      const approved = <CardDraft>[
+        CardDraft(front: 'one edited', back: 'one answer'),
+        CardDraft(front: 'two edited', back: 'two answer'),
+      ];
+      repository
+        ..failure = Exception('second insert failed')
+        ..failOnCall = 2;
+
+      await controller().saveApproved(1, approved);
+
+      expect(jobs().single.status, ImageImportJobStatus.failed);
+      expect(jobs().single.savedCount, 1);
+      expect(container.read(imageImportControllerProvider).savedCount, 1);
+      expect(
+        (await repository.findCardsByTheme(42)).single.front,
+        'one edited',
+      );
+
+      await controller().retrySave(1);
+
+      final saved = await repository.findCardsByTheme(42);
+      expect(
+        saved.map((card) => card.front),
+        containsAll(<String>['one edited', 'two edited']),
+      );
+      expect(saved, hasLength(2));
+      expect(repository.calls, 3);
+      expect(client.requests, hasLength(1));
+      expect(jobs().single.savedCount, 2);
+      expect(container.read(imageImportControllerProvider).savedCount, 2);
+    },
+  );
+
+  test(
+    'state errors restore failed-save state instead of trapping saving',
+    () async {
+      enqueue(1);
+      await flush();
+      client.requests.single.response.complete(_body('original'));
+      await flush();
+      repository.failure = StateError('database unavailable');
+
+      await controller().saveApproved(1, const <CardDraft>[
+        CardDraft(front: 'Q', back: 'A'),
+      ]);
+
+      expect(jobs().single.status, ImageImportJobStatus.failed);
+      expect(jobs().single.saveFailed, isTrue);
+      expect(jobs().single.canRetrySave, isTrue);
+      expect(jobs().single.drafts, isNotEmpty);
+    },
+  );
+
+  test(
+    'a save failure keeps drafts and retries without another AI call',
+    () async {
+      enqueue(1);
+      await flush();
+      client.requests.single.response.complete(_body('original'));
+      await flush();
+
+      repository.failure = Exception('injected save failure');
+      await controller().saveApproved(1, const <CardDraft>[
+        CardDraft(front: 'Edited', back: 'Answer'),
+      ]);
+
+      expect(jobs().single.status, ImageImportJobStatus.failed);
+      expect(jobs().single.saveFailed, isTrue);
+      expect(jobs().single.canRetrySave, isTrue);
+      expect(jobs().single.drafts.single.front, 'Edited');
+      expect(jobs().single.savedCount, 0);
+      expect(container.read(imageImportControllerProvider).savedCount, 0);
+      expect(client.requests, hasLength(1));
+
+      await controller().retrySave(1);
+
+      expect(jobs().single.status, ImageImportJobStatus.saved);
+      expect(client.requests, hasLength(1));
+      final saved = await repository.findCardsByTheme(42);
+      expect(saved.single.front, 'Edited');
+      expect(container.read(imageImportControllerProvider).savedCount, 1);
+    },
+  );
+
   test(
     'an empty result fails only its own job with the parser message',
     () async {
@@ -211,7 +469,7 @@ void main() {
   test(
     'missing AI configuration produces the existing configuration error',
     () async {
-      await keys.clear();
+      settings.configured = false;
       enqueue(1);
       await flush();
 

@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flashcards2/domain/ai/ai_client.dart';
 import 'package:flashcards2/domain/ai/flashcard_prompt.dart';
 import 'package:flashcards2/domain/ai/isolate_runner.dart';
+import 'package:flashcards2/domain/entities/card.dart' as domain;
 import 'package:flashcards2/domain/entities/theme.dart';
+import 'package:flashcards2/domain/enums.dart';
 import 'package:flashcards2/presentation/import/image_import_job.dart';
 import 'package:flashcards2/presentation/import/image_import_runner.dart';
 import 'package:flashcards2/presentation/providers.dart';
@@ -16,16 +18,25 @@ const _configurationError =
 
 /// Immutable snapshot of the in-app queue for one shared theme.
 class ImageImportQueueState {
-  new({this.theme, List<ImageImportJob> jobs = const <ImageImportJob>[]})
-    : jobs = List<ImageImportJob>.unmodifiable(jobs);
+  new({
+    this.theme,
+    List<ImageImportJob> jobs = const <ImageImportJob>[],
+    this.savedCount = 0,
+  }) : jobs = List<ImageImportJob>.unmodifiable(jobs);
 
   final Theme? theme;
   final List<ImageImportJob> jobs;
+  final int savedCount;
 
-  ImageImportQueueState copyWith({Theme? theme, List<ImageImportJob>? jobs}) {
+  ImageImportQueueState copyWith({
+    Theme? theme,
+    List<ImageImportJob>? jobs,
+    int? savedCount,
+  }) {
     return ImageImportQueueState(
       theme: theme ?? this.theme,
       jobs: jobs ?? this.jobs,
+      savedCount: savedCount ?? this.savedCount,
     );
   }
 }
@@ -113,6 +124,78 @@ class ImageImportController extends _$ImageImportController {
       ..remove(id)
       ..add(id);
     _pump();
+  }
+
+  /// Persists edited, approved drafts without ever re-running the AI request.
+  Future<void> saveApproved(int id, List<CardDraft> approved) async {
+    if (_disposed || approved.isEmpty) return;
+    final job = _job(id);
+    final theme = state.theme;
+    if (job == null || theme == null) return;
+    if (job.status != ImageImportJobStatus.review && !job.canRetrySave) return;
+
+    _replaceJob(
+      id,
+      (current) => current.copyWith(
+        status: ImageImportJobStatus.saving,
+        drafts: approved,
+        saveFailed: false,
+        clearError: true,
+      ),
+    );
+    try {
+      final repository = ref.read(cardRepositoryProvider);
+      final now = DateTime.now();
+      var persistedCount = job.savedCount;
+      for (final draft in approved.skip(job.savedCount)) {
+        await repository.createCard(
+          domain.Card(
+            id: 0,
+            themeId: theme.id,
+            front: draft.front,
+            back: draft.back,
+            source: CardSource.aiGenerated,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+        if (_disposed || !ref.mounted) return;
+        persistedCount++;
+        _replaceJob(
+          id,
+          (current) => current.copyWith(savedCount: persistedCount),
+        );
+        state = state.copyWith(savedCount: state.savedCount + 1);
+      }
+      if (_disposed || !ref.mounted) return;
+      _replaceJob(
+        id,
+        (current) => current.copyWith(
+          status: ImageImportJobStatus.saved,
+          savedCount: approved.length,
+          saveFailed: false,
+          clearError: true,
+        ),
+      );
+      ref.invalidate(cardsProvider(theme.id));
+    } on Object {
+      if (_disposed || !ref.mounted) return;
+      _replaceJob(
+        id,
+        (current) => current.copyWith(
+          status: ImageImportJobStatus.failed,
+          error: 'Could not save these cards. Try saving again.',
+          saveFailed: true,
+        ),
+      );
+    }
+  }
+
+  /// Reuses retained drafts; a failed save never triggers another paid AI call.
+  Future<void> retrySave(int id) {
+    final job = _job(id);
+    if (job == null || !job.canRetrySave) return Future<void>.value();
+    return saveApproved(id, job.drafts);
   }
 
   void _pump() {
